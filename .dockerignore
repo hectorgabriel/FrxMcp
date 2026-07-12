@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: MIT
+# FrxMcp — Docker ignore file
+
+# Version control
+.git
+.gitignore
+.gitattributes
+
+# Build artifacts
+**/bin
+**/obj
+**/Debug
+**/Release
+*.user
+*.suo
+*.cache
+
+# IDE files
+.vs
+.vscode
+.idea
+*.swp
+*.swo
+
+# Test results
+**/TestResults
+*.trx
+coverage.json
+coverage.cobertura.xml
+
+# NuGet
+**/packages
+
+# Knowledge base artifacts (rebuilt at startup)
+artifacts/knowledge/*.db
+artifacts/output/*
+
+# Node (if any)
+node_modules
+
+# Docker
+Dockerfile
+.dockerignore
+docker-compose.yml
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Documentation source (would be served by the KB)
+*.md
+!README.md

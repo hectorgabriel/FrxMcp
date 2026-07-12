@@ -1,0 +1,35 @@
+# Local persistent FastReport OpenSource MCP server.
+#
+# FastReport.OpenSource is publicly available on NuGet.org — no private feed
+# or build secrets are required. Just build and run:
+#
+#   docker compose build
+#   docker compose up -d
+#
+# The MCP endpoint is then available at http://127.0.0.1:3001/mcp and the current
+# directory is mounted at /workspace so relative tool paths (artifacts/foo.frx) resolve.
+
+services:
+  fastreport-opensource-mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: frx-mcp:dev
+    container_name: frx-mcp
+    ports:
+      # Bind to localhost only — the server has no authentication.
+      - "127.0.0.1:3001:3001"
+    volumes:
+      - .:/workspace
+    environment:
+      ASPNETCORE_URLS: http://0.0.0.0:3001
+      # Optional: require a bearer token on /mcp. Without it the endpoint is
+      # unauthenticated and relies solely on the localhost port binding above.
+      # MCP_API_KEY: "change-me-to-a-long-random-secret"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3001/health/ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Report ScriptLanguage="CSharp">
+  <Dictionary>
+    <BusinessObjectDataSource Name="TestData" ReferenceName="TestData">
+      <Column Name="Name" DataType="System.String"/>
+      <Column Name="Value" DataType="System.Int32"/>
+    </BusinessObjectDataSource>
+    <Parameter Name="Title" DataType="System.String"/>
+  </Dictionary>
+  <ReportPage Name="Page1">
+    <ReportTitleBand Name="TitleBand" Height="50">
+      <TextObject Name="TitleText" Left="10" Top="10" Width="700" Height="30" Text="[Title]" Font="Arial, 14pt, style=Bold"/>
+    </ReportTitleBand>
+    <DataBand Name="Data1" Height="30" DataSource="TestData">
+      <TextObject Name="NameText" Left="10" Top="5" Width="350" Height="20" Text="[TestData.Name]" Font="Arial, 10pt"/>
+      <TextObject Name="ValueText" Left="370" Top="5" Width="100" Height="20" Text="[TestData.Value]" Font="Arial, 10pt"/>
+    </DataBand>
+  </ReportPage>
+</Report>

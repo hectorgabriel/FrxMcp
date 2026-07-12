@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Report ScriptLanguage="CSharp" ReportInfo.Created="05/09/2026 10:00:00" ReportInfo.Modified="05/09/2026 10:00:00" ReportInfo.CreatorVersion="2024.2.0.0">
+  <ScriptText>using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Windows.Forms;
+using System.Drawing;
+using System.Data;
+using FastReport;
+using FastReport.Data;
+using FastReport.Dialog;
+using FastReport.Barcode;
+using FastReport.Table;
+using FastReport.Utils;
+
+namespace FastReport
+{
+  public class ReportScript
+  {
+  }
+}</ScriptText>
+  <Dictionary>
+    <BusinessObjectDataSource Name="Tasks" ReferenceName="Tasks" DataType="System.Int32" Enabled="true">
+      <Column Name="TaskName" DataType="System.String"/>
+      <Column Name="Owner" DataType="System.String"/>
+      <Column Name="Status" DataType="System.String"/>
+      <Column Name="DueDate" DataType="System.String"/>
+    </BusinessObjectDataSource>
+    <Parameter Name="ReportTitle" DataType="System.String" AsString=""/>
+    <Parameter Name="PreparedOn" DataType="System.String" AsString=""/>
+    <Parameter Name="TotalTasks" DataType="System.Int32" AsString=""/>
+    <Parameter Name="CompletedTasks" DataType="System.Int32" AsString=""/>
+    <Parameter Name="InProgressTasks" DataType="System.Int32" AsString=""/>
+    <Parameter Name="ExecutiveSummary" DataType="System.String" AsString=""/>
+    <Parameter Name="FooterText" DataType="System.String" AsString=""/>
+  </Dictionary>
+  <ReportPage Name="Page1" PaperWidth="210" PaperHeight="297" RawPaperSize="9" LeftMargin="10" TopMargin="10" RightMargin="10" BottomMargin="10">
+    <ReportTitleBand Name="ReportTitle1" Width="718.2" Height="245.7">
+      <TextObject Name="TitleText" Left="0" Top="0" Width="718.2" Height="30.24" Text="[ReportTitle]" Font="Arial, 22pt, style=Bold"/>
+      <LineObject Name="HeaderLine" Left="0" Top="39.69" Width="718.2" Height="0" Border.Color="ForestGreen"/>
+      <TextObject Name="PreparedOnText" Left="0" Top="49.14" Width="718.2" Height="18.9" Text="Prepared on: [PreparedOn]" Font="Arial, 10pt"/>
+
+      <TextObject Name="ExecutiveSummaryTitle" Left="0" Top="75.6" Width="718.2" Height="18.9" Text="Executive Summary" Font="Arial, 14pt, style=Bold"/>
+
+      <TextObject Name="StatBox1" Left="0" Top="103.95" Width="224" Height="75.6" Border.Lines="All" Border.Color="Silver" Fill.Color="Gainsboro"/>
+      <TextObject Name="StatBox1Title" Left="0" Top="114.3" Width="224" Height="18.9" HorzAlign="Center" Text="Total Tasks" Font="Arial, 9pt" TextFill.Color="DimGray"/>
+      <TextObject Name="StatBox1Value" Left="0" Top="132.3" Width="224" Height="28.35" HorzAlign="Center" Text="[TotalTasks]" Font="Arial, 18pt, style=Bold" TextFill.Color="ForestGreen"/>
+
+      <TextObject Name="StatBox2" Left="247.1" Top="103.95" Width="224" Height="75.6" Border.Lines="All" Border.Color="Silver" Fill.Color="Gainsboro"/>
+      <TextObject Name="StatBox2Title" Left="247.1" Top="114.3" Width="224" Height="18.9" HorzAlign="Center" Text="Completed" Font="Arial, 9pt" TextFill.Color="DimGray"/>
+      <TextObject Name="StatBox2Value" Left="247.1" Top="132.3" Width="224" Height="28.35" HorzAlign="Center" Text="[CompletedTasks]" Font="Arial, 18pt, style=Bold" TextFill.Color="ForestGreen"/>
+
+      <TextObject Name="StatBox3" Left="494.2" Top="103.95" Width="224" Height="75.6" Border.Lines="All" Border.Color="Silver" Fill.Color="Gainsboro"/>
+      <TextObject Name="StatBox3Title" Left="494.2" Top="114.3" Width="224" Height="18.9" HorzAlign="Center" Text="In Progress" Font="Arial, 9pt" TextFill.Color="DimGray"/>
+      <TextObject Name="StatBox3Value" Left="494.2" Top="132.3" Width="224" Height="28.35" HorzAlign="Center" Text="[InProgressTasks]" Font="Arial, 18pt, style=Bold" TextFill.Color="ForestGreen"/>
+
+      <TextObject Name="ExecutiveSummaryText" Left="0" Top="189" Width="718.2" Height="28.35" Text="[ExecutiveSummary]" Font="Arial, 10pt"/>
+      <TextObject Name="DetailedFindingsTitle" Left="0" Top="222.6" Width="718.2" Height="18.9" Text="Detailed Findings" Font="Arial, 14pt, style=Bold"/>
+    </ReportTitleBand>
+
+    <PageHeaderBand Name="PageHeader1" Top="255.15" Width="718.2" Height="28.35">
+      <TextObject Name="HeaderTask" Left="0" Top="0" Width="240" Height="28.35" Border.Lines="All" Border.Color="Silver" Fill.Color="ForestGreen" HorzAlign="Center" VertAlign="Center" Text="Task Name" Font="Arial, 10pt, style=Bold" TextFill.Color="White"/>
+      <TextObject Name="HeaderOwner" Left="240" Top="0" Width="170" Height="28.35" Border.Lines="All" Border.Color="Silver" Fill.Color="ForestGreen" HorzAlign="Center" VertAlign="Center" Text="Owner" Font="Arial, 10pt, style=Bold" TextFill.Color="White"/>
+      <TextObject Name="HeaderStatus" Left="410" Top="0" Width="140" Height="28.35" Border.Lines="All" Border.Color="Silver" Fill.Color="ForestGreen" HorzAlign="Center" VertAlign="Center" Text="Status" Font="Arial, 10pt, style=Bold" TextFill.Color="White"/>
+      <TextObject Name="HeaderDueDate" Left="550" Top="0" Width="168.2" Height="28.35" Border.Lines="All" Border.Color="Silver" Fill.Color="ForestGreen" HorzAlign="Center" VertAlign="Center" Text="Due Date" Font="Arial, 10pt, style=Bold" TextFill.Color="White"/>
+    </PageHeaderBand>
+
+    <DataBand Name="Data1" Top="292.95" Width="718.2" Height="24.57" DataSource="Tasks">
+      <TextObject Name="TaskNameText" Left="0" Top="0" Width="240" Height="24.57" Border.Lines="All" Border.Color="Gainsboro" VertAlign="Center" Text="[Tasks.TaskName]" Font="Arial, 9pt"/>
+      <TextObject Name="OwnerText" Left="240" Top="0" Width="170" Height="24.57" Border.Lines="All" Border.Color="Gainsboro" VertAlign="Center" Text="[Tasks.Owner]" Font="Arial, 9pt"/>
+      <TextObject Name="StatusText" Left="410" Top="0" Width="140" Height="24.57" Border.Lines="All" Border.Color="Gainsboro" VertAlign="Center" Text="[Tasks.Status]" Font="Arial, 9pt"/>
+      <TextObject Name="DueDateText" Left="550" Top="0" Width="168.2" Height="24.57" Border.Lines="All" Border.Color="Gainsboro" VertAlign="Center" Text="[Tasks.DueDate]" Font="Arial, 9pt"/>
+    </DataBand>
+
+    <PageFooterBand Name="PageFooter1" Top="1043.82" Width="718.2" Height="18.9">
+      <TextObject Name="FooterTextObject" Left="0" Top="0" Width="718.2" Height="18.9" HorzAlign="Center" Text="[FooterText]" Font="Arial, 8pt" TextFill.Color="Gray"/>
+    </PageFooterBand>
+  </ReportPage>
+</Report>

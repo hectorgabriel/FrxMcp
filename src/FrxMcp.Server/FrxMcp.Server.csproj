@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!--
+      CVE-2025-6965 (GHSA-2m69-gcr7-jv3q) affects the SQLite native library bundled by
+      SQLitePCLRaw.lib.e_sqlite3 <= 2.1.11 (pulled in transitively by Microsoft.Data.Sqlite).
+      The advisory has no patched release yet (patched=None). The vulnerability requires an
+      attacker to execute arbitrary SQL; this server only runs static, fully parameterized
+      queries and never concatenates user input into SQL (the FTS search term is a bound
+      MATCH parameter), so it is not reachable here. Remove this suppression once a patched
+      SQLitePCLRaw ships.
+    -->
+    <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-2m69-gcr7-jv3q" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="FastReport.OpenSource" Version="2026.2.3" />
+    <PackageReference Include="FastReport.OpenSource.Export.PdfSimple" Version="2026.2.3" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.0" />
+    <PackageReference Include="ModelContextProtocol" Version="1.3.0" />
+    <PackageReference Include="ModelContextProtocol.AspNetCore" Version="1.3.0" />
+    <PackageReference Include="UglyToad.PdfPig" Version="1.7.0-custom-5" />
+  </ItemGroup>
+
+</Project>
