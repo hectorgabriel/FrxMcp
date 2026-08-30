@@ -13,6 +13,7 @@ This fork uses **FastReport.OpenSource** (public NuGet, no license required) ins
 | PDF export | `PDFExport` (rich) | `PDFSimpleExport` (basic) |
 | PDF options | EmbeddingFonts, Background, JpegCompression, etc. | JpegQuality, ImageDpi only |
 | Rendering | SkiaSharp | System.Drawing (libgdiplus on Linux) |
+| Report objects | Map, rich text, MS Chart, SVG, sparkline, advanced matrix, digital signature | Not available — a template using one fails to load |
 
 ## Quick Start
 
@@ -23,6 +24,9 @@ This fork uses **FastReport.OpenSource** (public NuGet, no license required) ins
 docker compose build
 docker compose up -d
 ```
+
+The runtime image is ~610 MB. It deliberately does **not** copy the SDK targeting packs out of the
+build stage; embedded report script still compiles without them.
 
 ### Run locally
 
@@ -99,7 +103,7 @@ Clients then pass the token in the MCP server config, e.g. in `.vscode/mcp.json`
 
 ### Report Tools
 - `inspect_template` — Extract metadata from .frx templates
-- `validate_template` — Validate template + JSON data bindings. Keys in `dataJson`/`parametersJson` that the template does not define are reported as errors (an unknown *column* is a warning), so a typo surfaces here instead of silently rendering a blank report.
+- `validate_template` — Validate template + JSON data bindings. A template that uses a report object this edition does not ship (a map, rich text, MS Chart, SVG, sparkline, advanced matrix or digital signature) fails here with `Can't find object <TypeName>`: FastReport aborts while loading the `.frx`, so the template cannot be rendered at all by the OpenSource build. Keys in `dataJson`/`parametersJson` that the template does not define are reported as errors (an unknown *column* is a warning), so a typo surfaces here instead of silently rendering a blank report.
 - `render_preview` — Render PDF preview (base64 or file)
 - `export_report` — Export template to PDF file
 

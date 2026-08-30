@@ -80,6 +80,7 @@ Reliability notes:
 
 - Uses `FastReport.OpenSource` (2026.2.3) + `FastReport.OpenSource.Export.PdfSimple` (2026.2.3) — both public on NuGet.org.
 - Rendering uses System.Drawing (libgdiplus on Linux), not SkiaSharp.
+- **Commercial-only report objects fail at load.** The OpenSource assembly does not register the objects that ship only in the commercial edition, so a template containing one aborts inside `Report.Load` with `Can't find object <TypeName>` — before any binding, script or rendering happens. `validate_template` surfaces this as an error, not a warning, and there is no partial render to fall back on. Verified case: `artifacts/Sales_USA.frx` fails with `Can't find object MapObject`. The commercial build additionally creates map, rich-text, MS Chart, SVG, sparkline, advanced-matrix and digital-signature objects, whose factory methods are absent from `FastReport.OpenSource`. The fix is to strip the object from the `.frx` or render that template through the commercial fork at `../Acme.FastReport.McpServer`.
 - `PDFSimpleExport` only supports `JpegQuality` (10-100) and `ImageDpi` (96-1200). Commercial options like `EmbeddingFonts`, `Background`, `ImagesOriginalResolution`, and `JpegCompression` are not available. The server warns when unsupported options are requested.
 - The Dockerfile uses **Ubuntu Noble (24.04)**-based `aspnet:10.0`. `libgdiplus` is installed for System.Drawing support.
 - **The runtime image does not need the SDK targeting packs.** It used to copy `/usr/share/dotnet/packs` out of the build stage, adding 104 MB. Report script compiles and runs without them — verified by A/B rendering a template whose script exercises `System.Linq`, `System.Data.DataTable` and `DateTime`, with byte-identical output either way — so the copy was dropped and the image went from 737 MB to 610 MB.
@@ -106,6 +107,7 @@ Reliability notes:
 | Docker build | Requires `--secret` for NuGet config | No secrets needed |
 | SkiaSharp deps | `SkiaSharp.NativeAssets.Linux`, `HarfBuzzSharp.NativeAssets.Linux` | Not needed (uses System.Drawing) |
 | PDF options | Full (EmbeddingFonts, Background, etc.) | Basic (JpegQuality, ImageDpi) |
+| Report objects | Adds map, rich text, MS Chart, SVG, sparkline, advanced matrix, digital signature | Those objects are absent — a template using one fails to load |
 
 ## Conventions
 
