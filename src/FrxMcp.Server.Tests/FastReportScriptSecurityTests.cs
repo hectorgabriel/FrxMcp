@@ -35,6 +35,56 @@ public class FastReportScriptSecurityTests
         Assert.Contains(result.Errors, error => error.Contains("WriteAllText", StringComparison.Ordinal));
     }
 
+    [FastReportRuntimeFact]
+    public async Task ExportReportAsync_WhenScriptHitsTheStopList_ExplainsWhatIsDisallowed()
+    {
+        // FastReport reports a stop-list rejection as a bare "CompilerException: Error", which tells
+        // the caller nothing. The response must name the constraint and the setting that relaxes it.
+        var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-stoplist-tests-").FullName;
+
+        var resolver = TestResolver.Create(workspaceRoot);
+        var inspector = new FrxTemplateInspector(resolver, NullLogger<FrxTemplateInspector>.Instance);
+        var service = new FastReportExecutionService(resolver, inspector, NullLogger<FastReportExecutionService>.Instance);
+
+        var result = await service.ExportReportAsync(new ExportReportRequest(
+            TemplatePath: null,
+            OutputPath: null,
+            Format: "pdf",
+            DataJson: null,
+            ParametersJson: null,
+            TemplateXml: StopListTemplate()));
+
+        Assert.False(result.Success);
+        var error = Assert.Single(result.Errors);
+        Assert.Contains("typeof", error);
+        Assert.Contains("FastReport:EnableScriptSecurity", error);
+    }
+
+    // Uses typeof, which the sandbox's regex stop list rejects.
+    private static string StopListTemplate() =>
+        """
+        <?xml version="1.0" encoding="utf-8"?>
+        <Report ScriptLanguage="CSharp" ReportInfo.Name="stoplist">
+          <ScriptText>using System;
+
+        namespace FastReport
+        {
+          public class ReportScript
+          {
+            private void ReportTitle1_BeforePrint(object sender, EventArgs e)
+            {
+              Text1.Text = typeof(string).Name;
+            }
+          }
+        }</ScriptText>
+          <ReportPage Name="Page1">
+            <ReportTitleBand Name="ReportTitle1" Width="718.2" Height="28.35" BeforePrintEvent="ReportTitle1_BeforePrint">
+              <TextObject Name="Text1" Left="0" Top="0" Width="300" Height="18.9" Text="x"/>
+            </ReportTitleBand>
+          </ReportPage>
+        </Report>
+        """;
+
     // $$ raw string: {{ }} interpolates, single braces stay literal for the C# script body.
     private static string HostileTemplate(string sentinelPath) =>
         $$"""

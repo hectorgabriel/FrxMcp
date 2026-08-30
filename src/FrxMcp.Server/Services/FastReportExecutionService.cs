@@ -8,6 +8,7 @@ using System.Xml.Linq;
 using FastReport;
 using FastReport.Data;
 using FastReport.Export.PdfSimple;
+using FastReport.Utils;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using FrxMcp.Server.Contracts;
@@ -384,7 +385,34 @@ public sealed class FastReportExecutionService : IReportExecutionService, IDispo
         return EmptyPdfError;
     }
 
-    private static string DescribeException(Exception exception)
+    /// <summary>
+    /// Turns an engine exception into something a caller can act on. Script security rejections are
+    /// the awkward case: FastReport reports a stop-list hit as a bare <c>CompilerException: Error</c>
+    /// with no indication of what was disallowed, so the constraint is spelled out here.
+    /// </summary>
+    private string DescribeException(Exception exception)
+    {
+        var described = DescribeExceptionCore(exception);
+
+        if (_options.EnableScriptSecurity && IsCompilerException(exception))
+        {
+            described += " " + ScriptSecurityHint;
+        }
+
+        return described;
+    }
+
+    private const string ScriptSecurityHint =
+        "The template's embedded script failed to compile while script security was enabled "
+        + "(FastReport:EnableScriptSecurity). That sandbox stubs out System.IO and System.Reflection, "
+        + "and rejects any script containing 'typeof', 'GetType', 'GetTypes' or 'Assembly' — a stop-list "
+        + "hit is reported by FastReport only as 'Error'. Rework the script to avoid those, or set "
+        + "FastReport:EnableScriptSecurity to false if every template this server renders is trusted.";
+
+    private static bool IsCompilerException(Exception exception) =>
+        exception is CompilerException || exception.GetBaseException() is CompilerException;
+
+    private static string DescribeExceptionCore(Exception exception)
     {
         var innermost = exception.GetBaseException();
 
