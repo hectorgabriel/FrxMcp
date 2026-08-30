@@ -9,7 +9,7 @@ namespace FrxMcp.Server.Tests;
 
 public class FastReportExecutionServiceTests
 {
-    [Fact]
+    [FastReportRuntimeFact]
     public async Task ExportReportAsync_ProducesPdfFromJsonPayload()
     {
         var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-export-tests-").FullName;
@@ -56,7 +56,7 @@ public class FastReportExecutionServiceTests
         Assert.NotEqual(0, new FileInfo(absoluteOutputPath).Length);
     }
 
-    [Fact]
+    [FastReportRuntimeFact]
     public async Task ExportReportAsync_WithInlineTemplateXmlAndNoOutputPath_ReturnsBase64Pdf()
     {
         var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-inline-tests-").FullName;
@@ -85,7 +85,7 @@ public class FastReportExecutionServiceTests
         Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(pdfBytes, 0, 4));
     }
 
-    [Fact]
+    [FastReportRuntimeFact]
     public async Task ExportReportAsync_WithBomPrefixedInlineTemplateXml_Succeeds()
     {
         var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-bom-tests-").FullName;
@@ -129,7 +129,7 @@ public class FastReportExecutionServiceTests
         Assert.Contains(result.Errors, error => error.Contains("exactly one", StringComparison.OrdinalIgnoreCase));
     }
 
-    [Fact]
+    [FastReportRuntimeFact]
     public async Task ValidateAsync_WithInlineTemplateXml_Succeeds()
     {
         var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-inline-validate-tests-").FullName;
@@ -150,7 +150,7 @@ public class FastReportExecutionServiceTests
         Assert.Empty(result.Errors);
     }
 
-    [Fact]
+    [FastReportRuntimeFact]
     public async Task ValidateAsync_AllowsSingletonObjectPayloadForBusinessObjectDataSource()
     {
         var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-validate-tests-").FullName;
@@ -184,7 +184,7 @@ public class FastReportExecutionServiceTests
         Assert.Empty(result.Errors);
     }
 
-    [Fact]
+    [FastReportRuntimeFact]
     public async Task ExportReportAsync_ProducesPdfForSolicitudTemplate()
     {
         var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-solicitud-export-tests-").FullName;
@@ -214,7 +214,7 @@ public class FastReportExecutionServiceTests
         Assert.NotEqual(0, new FileInfo(absoluteOutputPath).Length);
     }
 
-      [Fact]
+      [FastReportRuntimeFact]
       public async Task ExportReportAsync_WithPdfOptions_ReducesSolicitudPdfSize()
       {
         var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-solicitud-size-tests-").FullName;
@@ -255,7 +255,7 @@ public class FastReportExecutionServiceTests
         Assert.True(optimizedSize < baselineSize, $"Expected optimized PDF to be smaller. Baseline={baselineSize} bytes, Optimized={optimizedSize} bytes.");
       }
 
-      [Fact]
+      [FastReportRuntimeFact]
       public void SolicitudTemplate_NamedRuntimeObjectsResolveInLoadedReport()
       {
         var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-solicitud-findobject-tests-").FullName;

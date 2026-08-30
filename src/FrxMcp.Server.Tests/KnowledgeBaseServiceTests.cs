@@ -114,9 +114,13 @@ Report parameter values can be used for titles, filters, and labels.
 Use clear parameter names so the agent can bind values predictably.
 """);
 
-        var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
-        var sourcePdfPath = Path.Combine(repoRoot, "docs", "FRNetUserManual-en.pdf");
-        File.Copy(sourcePdfPath, Path.Combine(docsDirectory, "FRNetUserManual-en.pdf"), overwrite: true);
+        // Generated rather than copied out of the repository's docs/ folder: that file is not in
+        // source control, so every test in this class failed on a fresh clone.
+        File.WriteAllBytes(Path.Combine(docsDirectory, "FRNetUserManual-en.pdf"), MinimalPdf.Create([
+            "FastReport Fundamentals",
+            "This chapter covers the Fundamentals of report design.",
+            "It explains bands, the report page, and how the engine prepares output.",
+        ]));
     }
 
     private static string BuildDiagnostic(IReadOnlyList<string> errors, IReadOnlyList<string> warnings)

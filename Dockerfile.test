@@ -1,0 +1,31 @@
+# Linux harness for the test suite.
+#
+# FastReport.OpenSource renders through System.Drawing, so every test that constructs a Report
+# needs libgdiplus. Those tests skip themselves on hosts without it (macOS, most Windows dev
+# machines) — run them here to actually exercise rendering:
+#
+#   docker build -f Dockerfile.test -t frx-mcp-test:dev .
+#   docker run --rm -v "$PWD":/src -w /src frx-mcp-test:dev dotnet test
+#
+# Fonts match the runtime image so rendered output is comparable to production.
+
+FROM mcr.microsoft.com/dotnet/sdk:10.0
+
+ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false \
+    DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+    LANG=C.UTF-8
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        fontconfig \
+        fonts-crosextra-caladea \
+        fonts-crosextra-carlito \
+        fonts-dejavu-core \
+        fonts-liberation2 \
+        libgdiplus \
+        libharfbuzz0b \
+        libicu74 \
+    && rm -rf /var/lib/apt/lists/* \
+    && fc-cache -f
+
+WORKDIR /src

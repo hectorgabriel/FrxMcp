@@ -27,6 +27,15 @@ Run all tests:
 dotnet test
 ```
 
+Tests that construct a FastReport `Report` need the native System.Drawing backend (libgdiplus) and
+**skip themselves** on hosts without it — that is every macOS and most Windows machines, so a local
+`dotnet test` there reports passes plus skips, not failures. To actually exercise rendering, run the
+suite in the Linux harness:
+```bash
+docker build -f Dockerfile.test -t frx-mcp-test:dev .
+docker run --rm -v "$PWD":/src -w /src frx-mcp-test:dev dotnet test
+```
+
 Run a single test class / method:
 ```bash
 dotnet test --filter "FullyQualifiedName~FastReportExecutionServiceTests"
