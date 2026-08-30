@@ -27,8 +27,8 @@ public class KnowledgeBaseServiceTests
 
         Assert.True(listResult.Success, listDiagnostic);
 
-        var markdownDoc = Assert.Single(listResult.Documents.Where(document => document.SourcePath == "docs/Manual.md"));
-        var pdfDoc = Assert.Single(listResult.Documents.Where(document => document.SourcePath == "docs/FRNetUserManual-en.pdf"));
+        var markdownDoc = Assert.Single(listResult.Documents, document => document.SourcePath == "docs/Manual.md");
+        var pdfDoc = Assert.Single(listResult.Documents, document => document.SourcePath == "docs/FRNetUserManual-en.pdf");
 
         Assert.Equal("markdown", markdownDoc.SourceKind);
         Assert.True(markdownDoc.ChunkCount > 0);

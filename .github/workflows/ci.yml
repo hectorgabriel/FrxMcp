@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      # FastReport.OpenSource renders through System.Drawing. Without libgdiplus every test that
+      # constructs a Report skips itself, so CI would report green while exercising nothing. The
+      # fonts match the runtime image so rendered output is comparable to production.
+      - name: Install native rendering dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            fontconfig \
+            fonts-crosextra-caladea \
+            fonts-crosextra-carlito \
+            fonts-dejavu-core \
+            fonts-liberation2 \
+            libgdiplus \
+            libharfbuzz0b
+          sudo fc-cache -f
+
+      - name: Restore
+        run: dotnet restore FrxMcp.sln
+
+      - name: Build
+        run: dotnet build FrxMcp.sln --configuration Release --no-restore
+
+      - name: Test
+        run: >
+          dotnet test --configuration Release --no-build
+          --logger "console;verbosity=normal"
+          --logger "trx;LogFileName=results.trx"
+          --results-directory TestResults
+
+      # A skipped rendering test means libgdiplus did not load; the suite would pass without
+      # covering the engine at all, so fail the run rather than report a hollow green.
+      - name: Fail if any test was skipped
+        run: |
+          skipped=$(grep -ro 'outcome="NotExecuted"' TestResults --include='*.trx' | wc -l | tr -d ' ')
+          echo "skipped tests: $skipped"
+          if [ "$skipped" -ne 0 ]; then
+            echo "::error::Tests were skipped - the native System.Drawing backend is missing."
+            exit 1
+          fi
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: TestResults/*.trx
+          if-no-files-found: warn
