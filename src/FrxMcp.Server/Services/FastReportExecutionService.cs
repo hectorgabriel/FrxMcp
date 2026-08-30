@@ -9,11 +9,13 @@ using FastReport;
 using FastReport.Data;
 using FastReport.Export.PdfSimple;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using FrxMcp.Server.Contracts;
+using FrxMcp.Server.Options;
 
 namespace FrxMcp.Server.Services;
 
-public sealed class FastReportExecutionService : IReportExecutionService
+public sealed class FastReportExecutionService : IReportExecutionService, IDisposable
 {
     private const string InlineTemplateLabel = "(inline templateXml)";
     private const string EmptyPdfError = "FastReport completed without producing a non-empty output PDF. On non-Linux hosts this usually means the native rendering backend (System.Drawing / libgdiplus) is unavailable; run the server in the Docker (Linux) image.";
@@ -27,18 +29,32 @@ public sealed class FastReportExecutionService : IReportExecutionService
     private readonly IFrxTemplateInspector _templateInspector;
     private readonly ILogger<FastReportExecutionService> _logger;
     private readonly IWorkspacePathResolver _workspacePathResolver;
+    private readonly FastReportOptions _options;
+
+    // Rendering is synchronous, CPU bound and rasterises every page, so concurrent renders are
+    // capped rather than left to the thread pool.
+    private readonly SemaphoreSlim _renderGate;
 
     public FastReportExecutionService(
         IWorkspacePathResolver workspacePathResolver,
         IFrxTemplateInspector templateInspector,
-        ILogger<FastReportExecutionService> logger)
+        ILogger<FastReportExecutionService> logger,
+        IOptions<FastReportOptions>? options = null)
     {
         _workspacePathResolver = workspacePathResolver;
         _templateInspector = templateInspector;
         _logger = logger;
+        _options = options?.Value ?? new FastReportOptions();
+        _renderGate = new SemaphoreSlim(Math.Max(1, _options.MaxConcurrentRenders));
     }
 
-    public async Task<ValidateTemplateResult> ValidateAsync(ValidateTemplateRequest request)
+    public void Dispose() => _renderGate.Dispose();
+
+    private TimeSpan RenderTimeout => _options.RenderTimeoutSeconds > 0
+        ? TimeSpan.FromSeconds(_options.RenderTimeoutSeconds)
+        : Timeout.InfiniteTimeSpan;
+
+    public async Task<ValidateTemplateResult> ValidateAsync(ValidateTemplateRequest request, CancellationToken cancellationToken = default)
     {
         var errors = new List<string>();
         var warnings = new List<string>();
@@ -75,6 +91,11 @@ public sealed class FastReportExecutionService : IReportExecutionService
             errors.Add(exception.Message);
             return Invalid(resolvedTemplatePath, errors, warnings);
         }
+
+        // Validation only parses and loads — it never calls Prepare, so no template script runs and
+        // there is nothing to rate-limit. Loading a large template still costs something, so honour
+        // cancellation before paying for it.
+        cancellationToken.ThrowIfCancellationRequested();
 
         // The binding schema is read back off the loaded report rather than the raw XML, so the
         // column types and data source kinds are whatever FastReport itself resolved.
@@ -124,12 +145,11 @@ public sealed class FastReportExecutionService : IReportExecutionService
             new(false, false, true, "runtime-bindable", templatePath, errors, warnings);
     }
 
-    public async Task<RenderPreviewResult> RenderPreviewAsync(RenderPreviewRequest request)
+    public async Task<RenderPreviewResult> RenderPreviewAsync(RenderPreviewRequest request, CancellationToken cancellationToken = default)
     {
-        // FastReport's Prepare/Export is synchronous and CPU/IO bound; run it off
-        // the request thread so concurrent MCP calls do not starve the thread pool.
-        var result = await Task.Run(() => ExecutePdfExport(
-            request.TemplatePath, request.TemplateXml, request.OutputPath, request.Format, request.DataJson, request.ParametersJson, request.PdfOptions));
+        var result = await ExecutePdfExportAsync(
+            request.TemplatePath, request.TemplateXml, request.OutputPath, request.Format,
+            request.DataJson, request.ParametersJson, request.PdfOptions, cancellationToken);
 
         return new RenderPreviewResult(
             Success: result.Success,
@@ -143,21 +163,77 @@ public sealed class FastReportExecutionService : IReportExecutionService
             ContentBase64: result.ContentBase64);
     }
 
-    public Task<ExportReportResult> ExportReportAsync(ExportReportRequest request)
+    public Task<ExportReportResult> ExportReportAsync(ExportReportRequest request, CancellationToken cancellationToken = default)
     {
-        // See RenderPreviewAsync: keep heavy synchronous rendering off the request thread.
-        return Task.Run(() => ExecutePdfExport(
-            request.TemplatePath, request.TemplateXml, request.OutputPath, request.Format, request.DataJson, request.ParametersJson, request.PdfOptions));
+        return ExecutePdfExportAsync(
+            request.TemplatePath, request.TemplateXml, request.OutputPath, request.Format,
+            request.DataJson, request.ParametersJson, request.PdfOptions, cancellationToken);
     }
 
-    private ExportReportResult ExecutePdfExport(
+    /// <summary>
+    /// Wraps a render in the resource controls: a concurrency gate, a wall-clock timeout, and the
+    /// caller's own cancellation token. A template drives the work — expressions, embedded script
+    /// and unbounded data bands — so an unbounded render is caller-controlled resource consumption.
+    /// </summary>
+    private async Task<ExportReportResult> ExecutePdfExportAsync(
         string? templatePath,
         string? templateXml,
         string? outputPath,
         string format,
         string? dataJson,
         string? parametersJson,
-        PdfExportOptions? pdfOptions)
+        PdfExportOptions? pdfOptions,
+        CancellationToken cancellationToken)
+    {
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        budget.CancelAfter(RenderTimeout);
+
+        var acquired = false;
+
+        try
+        {
+            await _renderGate.WaitAsync(budget.Token);
+            acquired = true;
+
+            // Task.Run keeps the synchronous parts (Load, Export) off the request thread;
+            // Prepare is awaited through FastReport's own cancellable overload inside.
+            return await Task.Run(() => ExecutePdfExportCore(
+                templatePath, templateXml, outputPath, format, dataJson, parametersJson, pdfOptions, budget.Token), budget.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning("Rendering '{TemplatePath}' exceeded the {Timeout}s budget and was cancelled.",
+                templatePath ?? InlineTemplateLabel, _options.RenderTimeoutSeconds);
+
+            return new ExportReportResult(
+                Success: false,
+                ProducedArtifact: false,
+                RuntimeAvailable: true,
+                TemplatePath: templatePath ?? InlineTemplateLabel,
+                OutputPath: outputPath,
+                Format: NormalizeFormat(format),
+                Errors: [$"Rendering exceeded the {_options.RenderTimeoutSeconds}s budget and was cancelled. "
+                    + "Simplify the template or raise FastReport:RenderTimeoutSeconds."],
+                Warnings: []);
+        }
+        finally
+        {
+            if (acquired)
+            {
+                _renderGate.Release();
+            }
+        }
+    }
+
+    private ExportReportResult ExecutePdfExportCore(
+        string? templatePath,
+        string? templateXml,
+        string? outputPath,
+        string format,
+        string? dataJson,
+        string? parametersJson,
+        PdfExportOptions? pdfOptions,
+        CancellationToken cancellationToken)
     {
         var normalizedFormat = NormalizeFormat(format);
         string resolvedTemplatePath;
@@ -169,7 +245,7 @@ public sealed class FastReportExecutionService : IReportExecutionService
 
             if (!string.IsNullOrWhiteSpace(outputPath))
             {
-                resolvedOutputPath = _workspacePathResolver.ResolveOutputFilePath(outputPath);
+                resolvedOutputPath = _workspacePathResolver.ResolveOutputFilePath(outputPath, ".pdf");
             }
         }
         catch (Exception exception)
@@ -205,7 +281,8 @@ public sealed class FastReportExecutionService : IReportExecutionService
             BindDataSources(report, boundData.DataSources);
             BindParameters(report, parameters);
 
-            if (!report.Prepare())
+            // PrepareAsync is the only cancellable step; template logic runs here.
+            if (!report.PrepareAsync(cancellationToken).GetAwaiter().GetResult())
             {
                 return new ExportReportResult(false, false, true, resolvedTemplatePath, resolvedOutputPath, normalizedFormat, ["FastReport did not prepare the report successfully."], warnings);
             }
@@ -241,6 +318,23 @@ public sealed class FastReportExecutionService : IReportExecutionService
                 if (buffer.Length == 0)
                 {
                     return new ExportReportResult(false, false, true, resolvedTemplatePath, resolvedOutputPath, normalizedFormat, [DescribeEmptyPdf(report)], warnings);
+                }
+
+                // Base64 inflates the payload by a third on top of the buffered PDF, and the whole
+                // thing has to fit in the client's context. Past the cap, insist on a file.
+                if (_options.MaxInlineResponseBytes > 0 && buffer.Length > _options.MaxInlineResponseBytes)
+                {
+                    return new ExportReportResult(
+                        Success: false,
+                        ProducedArtifact: false,
+                        RuntimeAvailable: true,
+                        TemplatePath: resolvedTemplatePath,
+                        OutputPath: resolvedOutputPath,
+                        Format: normalizedFormat,
+                        Errors: [$"The rendered PDF is {buffer.Length:N0} bytes, over the "
+                            + $"{_options.MaxInlineResponseBytes:N0} byte limit for an inline response. "
+                            + "Supply 'outputPath' to write it to the workspace instead, or lower 'imageDpi'."],
+                        Warnings: warnings);
                 }
 
                 contentBase64 = Convert.ToBase64String(buffer.ToArray());

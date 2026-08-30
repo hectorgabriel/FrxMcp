@@ -14,7 +14,7 @@ public class PlaceholderReportExecutionServiceTests
         Directory.CreateDirectory(Path.GetDirectoryName(templatePath)!);
         File.WriteAllText(templatePath, "<Report Name=\"Basic\"><ReportPage Name=\"Page1\" /></Report>");
 
-        var resolver = new WorkspacePathResolver(new TestHostEnvironment { ContentRootPath = workspaceRoot });
+        var resolver = TestResolver.Create(workspaceRoot);
         var inspector = new FrxTemplateInspector(resolver, NullLogger<FrxTemplateInspector>.Instance);
         var service = new PlaceholderReportExecutionService(resolver, inspector, NullLogger<PlaceholderReportExecutionService>.Instance);
 

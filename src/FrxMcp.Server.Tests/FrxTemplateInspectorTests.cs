@@ -28,7 +28,7 @@ public class FrxTemplateInspectorTests
 """);
 
         var inspector = new FrxTemplateInspector(
-            new WorkspacePathResolver(new TestHostEnvironment { ContentRootPath = workspaceRoot }),
+            TestResolver.Create(workspaceRoot),
             NullLogger<FrxTemplateInspector>.Instance);
 
         var result = await inspector.InspectAsync(Path.Combine("samples", "invoice.frx"));
@@ -49,7 +49,7 @@ public class FrxTemplateInspectorTests
     {
         var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-tests-").FullName;
         var inspector = new FrxTemplateInspector(
-            new WorkspacePathResolver(new TestHostEnvironment { ContentRootPath = workspaceRoot }),
+            TestResolver.Create(workspaceRoot),
             NullLogger<FrxTemplateInspector>.Instance);
 
         var result = await inspector.InspectAsync(null, """
@@ -72,7 +72,7 @@ public class FrxTemplateInspectorTests
     {
         var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-tests-").FullName;
         var inspector = new FrxTemplateInspector(
-            new WorkspacePathResolver(new TestHostEnvironment { ContentRootPath = workspaceRoot }),
+            TestResolver.Create(workspaceRoot),
             NullLogger<FrxTemplateInspector>.Instance);
 
         var result = await inspector.InspectAsync("samples/a.frx", "<Report />");

@@ -36,9 +36,10 @@ public sealed class ReportTools
         [Description("Optional JSON string containing report parameters.")]
         string? parametersJson = null,
         [Description("Full .frx report definition XML supplied inline instead of a workspace path.")]
-        string? templateXml = null)
+        string? templateXml = null,
+        CancellationToken cancellationToken = default)
     {
-        return _reportExecutionService.ValidateAsync(new ValidateTemplateRequest(templatePath, dataJson, parametersJson, templateXml));
+        return _reportExecutionService.ValidateAsync(new ValidateTemplateRequest(templatePath, dataJson, parametersJson, templateXml), cancellationToken);
     }
 
     [McpServerTool(Name = "render_preview"), Description("Render a preview artifact for a FastReport template. Only PDF output is supported; optional PDF size tuning is available. Provide the template as a workspace path or as inline XML; omit 'outputPath' to receive the PDF base64-encoded in 'contentBase64'.")]
@@ -56,16 +57,12 @@ public sealed class ReportTools
         [Description("Optional PDF export tuning. Supported by the OpenSource backend: jpegQuality (1-100) and imageDpi (96-1200). The properties embeddingFonts, background, imagesOriginalResolution, and jpegCompression are accepted for compatibility but ignored (each returns a warning).")]
         PdfExportOptions? pdfOptions = null,
         [Description("Full .frx report definition XML supplied inline instead of a workspace path. Note: templates can embed C# script that runs during rendering.")]
-        string? templateXml = null)
+        string? templateXml = null,
+        CancellationToken cancellationToken = default)
     {
-        return _reportExecutionService.RenderPreviewAsync(new RenderPreviewRequest(
-            templatePath,
-            outputPath,
-            format,
-            dataJson,
-            parametersJson,
-            pdfOptions,
-            templateXml));
+        return _reportExecutionService.RenderPreviewAsync(
+            new RenderPreviewRequest(templatePath, outputPath, format, dataJson, parametersJson, pdfOptions, templateXml),
+            cancellationToken);
     }
 
     [McpServerTool(Name = "export_report"), Description("Export a FastReport template to a file. Only PDF output is supported; optional PDF size tuning is available. Provide the template as a workspace path or as inline XML; omit 'outputPath' to receive the PDF base64-encoded in 'contentBase64'.")]
@@ -83,15 +80,11 @@ public sealed class ReportTools
         [Description("Optional PDF export tuning. Supported by the OpenSource backend: jpegQuality (1-100) and imageDpi (96-1200). The properties embeddingFonts, background, imagesOriginalResolution, and jpegCompression are accepted for compatibility but ignored (each returns a warning).")]
         PdfExportOptions? pdfOptions = null,
         [Description("Full .frx report definition XML supplied inline instead of a workspace path. Note: templates can embed C# script that runs during rendering.")]
-        string? templateXml = null)
+        string? templateXml = null,
+        CancellationToken cancellationToken = default)
     {
-        return _reportExecutionService.ExportReportAsync(new ExportReportRequest(
-            templatePath,
-            outputPath,
-            format,
-            dataJson,
-            parametersJson,
-            pdfOptions,
-            templateXml));
+        return _reportExecutionService.ExportReportAsync(
+            new ExportReportRequest(templatePath, outputPath, format, dataJson, parametersJson, pdfOptions, templateXml),
+            cancellationToken);
     }
 }

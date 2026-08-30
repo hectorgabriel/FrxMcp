@@ -20,7 +20,7 @@ public sealed class PlaceholderReportExecutionService : IReportExecutionService
         _logger = logger;
     }
 
-    public async Task<ValidateTemplateResult> ValidateAsync(ValidateTemplateRequest request)
+    public async Task<ValidateTemplateResult> ValidateAsync(ValidateTemplateRequest request, CancellationToken cancellationToken = default)
     {
         var warnings = new List<string>();
         var errors = new List<string>();
@@ -67,12 +67,12 @@ public sealed class PlaceholderReportExecutionService : IReportExecutionService
             Warnings: warnings);
     }
 
-    public Task<RenderPreviewResult> RenderPreviewAsync(RenderPreviewRequest request)
+    public Task<RenderPreviewResult> RenderPreviewAsync(RenderPreviewRequest request, CancellationToken cancellationToken = default)
     {
         return Task.FromResult(BuildRuntimeUnavailableRenderResult(request.TemplatePath, request.TemplateXml, request.OutputPath, request.Format, request.DataJson, request.ParametersJson));
     }
 
-    public Task<ExportReportResult> ExportReportAsync(ExportReportRequest request)
+    public Task<ExportReportResult> ExportReportAsync(ExportReportRequest request, CancellationToken cancellationToken = default)
     {
         return Task.FromResult(BuildRuntimeUnavailableExportResult(request.TemplatePath, request.TemplateXml, request.OutputPath, request.Format, request.DataJson, request.ParametersJson));
     }

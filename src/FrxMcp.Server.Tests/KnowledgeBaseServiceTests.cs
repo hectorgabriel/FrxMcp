@@ -85,7 +85,7 @@ public class KnowledgeBaseServiceTests
     private static SqliteKnowledgeBaseService CreateService(string workspaceRoot)
     {
         return new SqliteKnowledgeBaseService(
-            new WorkspacePathResolver(new TestHostEnvironment { ContentRootPath = workspaceRoot }),
+            TestResolver.Create(workspaceRoot),
             Microsoft.Extensions.Options.Options.Create(new KnowledgeBaseOptions
             {
                 DocsPath = "docs",

@@ -23,7 +23,9 @@ builder.Services.Configure<SecurityOptions>(builder.Configuration.GetSection(Sec
 // The API key may come from Security:ApiKey (config/appsettings) or the MCP_API_KEY
 // environment variable, whichever is set. The env var wins so deployments can inject a
 // secret without editing configuration files.
-var configuredApiKey = builder.Configuration.GetSection(SecurityOptions.SectionName).Get<SecurityOptions>()?.ApiKey;
+var securityOptions = builder.Configuration.GetSection(SecurityOptions.SectionName).Get<SecurityOptions>()
+    ?? new SecurityOptions();
+var configuredApiKey = securityOptions.ApiKey;
 var apiKey = Environment.GetEnvironmentVariable("MCP_API_KEY") is { Length: > 0 } envKey
     ? envKey
     : configuredApiKey;
@@ -36,6 +38,8 @@ builder.Services.AddSingleton<IFrxTemplateInspector, FrxTemplateInspector>();
 
 if (fastReportOptions.UseRuntime)
 {
+    // Must happen before the first FastReport object is constructed anywhere in the process.
+    FastReportRuntimeConfigurator.Configure(fastReportOptions);
     builder.Services.AddSingleton<IReportExecutionService, FastReportExecutionService>();
 }
 else
@@ -115,6 +119,30 @@ else
         + "which may contain embedded C# script. Set Security:ApiKey (or the MCP_API_KEY environment variable) "
         + "to require a bearer token, and keep the port bound to a trusted network (see docker-compose.yml).");
 }
+
+// DNS-rebinding guard, ahead of the endpoint but after authentication so a rejected origin cannot
+// be used to probe whether a key is valid.
+var originValidator = new OriginValidator(securityOptions.AllowedOrigins);
+
+app.Use(async (context, next) =>
+{
+    if (!context.Request.Path.StartsWithSegments("/mcp"))
+    {
+        await next();
+        return;
+    }
+
+    var origin = context.Request.Headers.Origin.ToString();
+    if (!originValidator.IsAllowed(origin))
+    {
+        startupLogger.LogWarning("Rejected an /mcp request from disallowed origin '{Origin}'.", origin);
+        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        await context.Response.WriteAsync("Forbidden: this origin is not allowed to call the MCP endpoint.");
+        return;
+    }
+
+    await next();
+});
 
 app.MapMcp("/mcp");
 

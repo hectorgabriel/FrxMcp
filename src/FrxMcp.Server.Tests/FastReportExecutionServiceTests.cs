@@ -14,9 +14,9 @@ public class FastReportExecutionServiceTests
     {
         var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-export-tests-").FullName;
       var templatePath = CreateSimpleExportTemplate(workspaceRoot);
-      var outputPath = Path.Combine("exports", "invoice.pdf");
+      var outputPath = Path.Combine("artifacts", "invoice.pdf");
 
-        var resolver = new WorkspacePathResolver(new TestHostEnvironment { ContentRootPath = workspaceRoot });
+        var resolver = TestResolver.Create(workspaceRoot);
         var inspector = new FrxTemplateInspector(resolver, NullLogger<FrxTemplateInspector>.Instance);
         var service = new FastReportExecutionService(resolver, inspector, NullLogger<FastReportExecutionService>.Instance);
 
@@ -46,7 +46,7 @@ public class FastReportExecutionServiceTests
 }
 """));
 
-        var absoluteOutputPath = Path.Combine(workspaceRoot, "exports", "invoice.pdf");
+        var absoluteOutputPath = Path.Combine(workspaceRoot, "artifacts", "invoice.pdf");
 
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Errors));
         Assert.True(result.ProducedArtifact);
@@ -63,7 +63,7 @@ public class FastReportExecutionServiceTests
         var templatePath = CreateSimpleExportTemplate(workspaceRoot);
         var templateXml = File.ReadAllText(templatePath);
 
-        var resolver = new WorkspacePathResolver(new TestHostEnvironment { ContentRootPath = workspaceRoot });
+        var resolver = TestResolver.Create(workspaceRoot);
         var inspector = new FrxTemplateInspector(resolver, NullLogger<FrxTemplateInspector>.Instance);
         var service = new FastReportExecutionService(resolver, inspector, NullLogger<FastReportExecutionService>.Instance);
 
@@ -91,7 +91,7 @@ public class FastReportExecutionServiceTests
         var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-bom-tests-").FullName;
         var templateXml = "\uFEFF" + File.ReadAllText(CreateSimpleExportTemplate(workspaceRoot));
 
-        var resolver = new WorkspacePathResolver(new TestHostEnvironment { ContentRootPath = workspaceRoot });
+        var resolver = TestResolver.Create(workspaceRoot);
         var inspector = new FrxTemplateInspector(resolver, NullLogger<FrxTemplateInspector>.Instance);
         var service = new FastReportExecutionService(resolver, inspector, NullLogger<FastReportExecutionService>.Instance);
 
@@ -113,7 +113,7 @@ public class FastReportExecutionServiceTests
         var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-inline-tests-").FullName;
         var templatePath = CreateSimpleExportTemplate(workspaceRoot);
 
-        var resolver = new WorkspacePathResolver(new TestHostEnvironment { ContentRootPath = workspaceRoot });
+        var resolver = TestResolver.Create(workspaceRoot);
         var inspector = new FrxTemplateInspector(resolver, NullLogger<FrxTemplateInspector>.Instance);
         var service = new FastReportExecutionService(resolver, inspector, NullLogger<FastReportExecutionService>.Instance);
 
@@ -135,7 +135,7 @@ public class FastReportExecutionServiceTests
         var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-inline-validate-tests-").FullName;
         var templateXml = File.ReadAllText(CreateSimpleExportTemplate(workspaceRoot));
 
-        var resolver = new WorkspacePathResolver(new TestHostEnvironment { ContentRootPath = workspaceRoot });
+        var resolver = TestResolver.Create(workspaceRoot);
         var inspector = new FrxTemplateInspector(resolver, NullLogger<FrxTemplateInspector>.Instance);
         var service = new FastReportExecutionService(resolver, inspector, NullLogger<FastReportExecutionService>.Instance);
 
@@ -156,7 +156,7 @@ public class FastReportExecutionServiceTests
         var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-validate-tests-").FullName;
       var templatePath = CreateSolicitudTemplateCopy(workspaceRoot);
 
-        var resolver = new WorkspacePathResolver(new TestHostEnvironment { ContentRootPath = workspaceRoot });
+        var resolver = TestResolver.Create(workspaceRoot);
         var inspector = new FrxTemplateInspector(resolver, NullLogger<FrxTemplateInspector>.Instance);
         var service = new FastReportExecutionService(resolver, inspector, NullLogger<FastReportExecutionService>.Instance);
 
@@ -189,9 +189,9 @@ public class FastReportExecutionServiceTests
     {
         var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-solicitud-export-tests-").FullName;
       var templatePath = CreateSolicitudTemplateCopy(workspaceRoot);
-        var outputPath = Path.Combine("exports", "frSolicitudViatico_novis.pdf");
+        var outputPath = Path.Combine("artifacts", "frSolicitudViatico_novis.pdf");
 
-        var resolver = new WorkspacePathResolver(new TestHostEnvironment { ContentRootPath = workspaceRoot });
+        var resolver = TestResolver.Create(workspaceRoot);
         var inspector = new FrxTemplateInspector(resolver, NullLogger<FrxTemplateInspector>.Instance);
         var logger = new CapturingLogger<FastReportExecutionService>();
         var service = new FastReportExecutionService(resolver, inspector, logger);
@@ -220,20 +220,20 @@ public class FastReportExecutionServiceTests
         var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-solicitud-size-tests-").FullName;
         var templatePath = CreateSolicitudTemplateCopy(workspaceRoot);
 
-        var resolver = new WorkspacePathResolver(new TestHostEnvironment { ContentRootPath = workspaceRoot });
+        var resolver = TestResolver.Create(workspaceRoot);
         var inspector = new FrxTemplateInspector(resolver, NullLogger<FrxTemplateInspector>.Instance);
         var service = new FastReportExecutionService(resolver, inspector, NullLogger<FastReportExecutionService>.Instance);
 
         var baselineResult = await service.ExportReportAsync(new ExportReportRequest(
           TemplatePath: Path.GetRelativePath(workspaceRoot, templatePath),
-          OutputPath: Path.Combine("exports", "baseline.pdf"),
+          OutputPath: Path.Combine("artifacts", "baseline.pdf"),
           Format: "pdf",
           DataJson: CreateSolicitudDataJson(),
           ParametersJson: CreateSolicitudParametersJson()));
 
         var optimizedResult = await service.ExportReportAsync(new ExportReportRequest(
           TemplatePath: Path.GetRelativePath(workspaceRoot, templatePath),
-          OutputPath: Path.Combine("exports", "optimized.pdf"),
+          OutputPath: Path.Combine("artifacts", "optimized.pdf"),
           Format: "pdf",
           DataJson: CreateSolicitudDataJson(),
           ParametersJson: CreateSolicitudParametersJson(),
@@ -244,8 +244,8 @@ public class FastReportExecutionServiceTests
             JpegCompression: true,
             JpegQuality: 70)));
 
-        var baselinePath = Path.Combine(workspaceRoot, "exports", "baseline.pdf");
-        var optimizedPath = Path.Combine(workspaceRoot, "exports", "optimized.pdf");
+        var baselinePath = Path.Combine(workspaceRoot, "artifacts", "baseline.pdf");
+        var optimizedPath = Path.Combine(workspaceRoot, "artifacts", "optimized.pdf");
         var baselineSize = new FileInfo(baselinePath).Length;
         var optimizedSize = new FileInfo(optimizedPath).Length;
 
@@ -289,7 +289,7 @@ public class FastReportExecutionServiceTests
         var templatePath = CreateSimpleExportTemplate(workspaceRoot);
         var relativeTemplatePath = Path.GetRelativePath(workspaceRoot, templatePath);
 
-        var resolver = new WorkspacePathResolver(new TestHostEnvironment { ContentRootPath = workspaceRoot });
+        var resolver = TestResolver.Create(workspaceRoot);
         var inspector = new FrxTemplateInspector(resolver, NullLogger<FrxTemplateInspector>.Instance);
         var service = new FastReportExecutionService(resolver, inspector, NullLogger<FastReportExecutionService>.Instance);
 
@@ -336,7 +336,7 @@ public class FastReportExecutionServiceTests
         var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-unknown-source-tests-").FullName;
         var templatePath = CreateSimpleExportTemplate(workspaceRoot);
 
-        var resolver = new WorkspacePathResolver(new TestHostEnvironment { ContentRootPath = workspaceRoot });
+        var resolver = TestResolver.Create(workspaceRoot);
         var inspector = new FrxTemplateInspector(resolver, NullLogger<FrxTemplateInspector>.Instance);
         var service = new FastReportExecutionService(resolver, inspector, NullLogger<FastReportExecutionService>.Instance);
 
@@ -359,7 +359,7 @@ public class FastReportExecutionServiceTests
         var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-unknown-param-tests-").FullName;
         var templatePath = CreateSimpleExportTemplate(workspaceRoot);
 
-        var resolver = new WorkspacePathResolver(new TestHostEnvironment { ContentRootPath = workspaceRoot });
+        var resolver = TestResolver.Create(workspaceRoot);
         var inspector = new FrxTemplateInspector(resolver, NullLogger<FrxTemplateInspector>.Instance);
         var service = new FastReportExecutionService(resolver, inspector, NullLogger<FastReportExecutionService>.Instance);
 
@@ -378,7 +378,7 @@ public class FastReportExecutionServiceTests
         var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-unknown-column-tests-").FullName;
         var templatePath = CreateSimpleExportTemplate(workspaceRoot);
 
-        var resolver = new WorkspacePathResolver(new TestHostEnvironment { ContentRootPath = workspaceRoot });
+        var resolver = TestResolver.Create(workspaceRoot);
         var inspector = new FrxTemplateInspector(resolver, NullLogger<FrxTemplateInspector>.Instance);
         var service = new FastReportExecutionService(resolver, inspector, NullLogger<FastReportExecutionService>.Instance);
 
@@ -398,7 +398,7 @@ public class FastReportExecutionServiceTests
         var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-clean-payload-tests-").FullName;
         var templatePath = CreateSolicitudTemplateCopy(workspaceRoot);
 
-        var resolver = new WorkspacePathResolver(new TestHostEnvironment { ContentRootPath = workspaceRoot });
+        var resolver = TestResolver.Create(workspaceRoot);
         var inspector = new FrxTemplateInspector(resolver, NullLogger<FrxTemplateInspector>.Instance);
         var service = new FastReportExecutionService(resolver, inspector, NullLogger<FastReportExecutionService>.Instance);
 

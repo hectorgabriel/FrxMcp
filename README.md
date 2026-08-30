@@ -42,15 +42,23 @@ The MCP endpoint is available at `http://127.0.0.1:3001/mcp`.
 See `src/FrxMcp.Server/appsettings.json`:
 
 - `FastReport:UseRuntime` — set to `false` to use placeholder service (structural-only validation)
+- `FastReport:EnableScriptSecurity` — sandbox embedded report script (default `true`; see Security)
 - `KnowledgeBase:WarmupOnStartup` — build docs index at startup
 - `KnowledgeBase:DocsPath` — directory containing `.md` and `.pdf` docs
 - `KnowledgeBase:DatabasePath` — SQLite database location
 - `Security:ApiKey` — optional bearer token that gates the `/mcp` endpoint (see Security)
+- `Security:OutputDirectories` — workspace-relative directories rendering may write to (default `["artifacts"]`; empty list allows the whole workspace)
+- `Security:AllowedOrigins` — extra browser origins allowed to call `/mcp` (loopback is always allowed)
+- `FastReport:RenderTimeoutSeconds` / `FastReport:MaxConcurrentRenders` / `FastReport:MaxInlineResponseBytes` — render budgets (see Security)
 
 ## Security
 
-**A report template can contain embedded C# script that executes during rendering.** Treat every client that can reach the `/mcp` endpoint as able to run arbitrary code inside the server process. Two controls apply:
+**A report template can contain embedded C# script that executes during rendering.** Six controls apply:
 
+- **Script sandboxing (on by default).** `FastReport:EnableScriptSecurity` turns on FastReport's script validation and replaces the most dangerous BCL surface (`System.IO`, `System.Reflection`, …) with stubs, so a template that calls e.g. `File.WriteAllText` fails to compile instead of running. Set it to `false` only when every template rendered by this server is trusted and one legitimately needs blocked API surface.
+- **Write confinement (on by default).** `render_preview`/`export_report` may only create `.pdf` files, and only under `Security:OutputDirectories` (default `artifacts`). Without this an `outputPath` could overwrite source, configuration or `.git` content with report bytes, since the workspace is your own repository.
+- **Origin validation (always on).** The MCP specification requires local HTTP servers to validate the `Origin` header, otherwise a page in your browser can reach the loopback-bound port via DNS rebinding. Requests with no `Origin` (every non-browser MCP client) are unaffected; loopback origins are always accepted; add others with `Security:AllowedOrigins`.
+- **Render budgets (on by default).** A render is cancelled after `FastReport:RenderTimeoutSeconds` (120), at most `FastReport:MaxConcurrentRenders` run at once, and an inline base64 PDF larger than `FastReport:MaxInlineResponseBytes` (16 MiB) is refused with advice to write to a file. A template controls its own cost — expressions, embedded script and unbounded data bands all run during preparation.
 - **Network isolation (always on by default).** `docker-compose.yml` binds the port to `127.0.0.1` only, and the container runs as the non-root `app` user.
 - **Bearer-token authentication (opt-in).** Set `Security:ApiKey` in configuration, or the `MCP_API_KEY` environment variable (the env var wins), to require `Authorization: Bearer <key>` on every `/mcp` request. Health endpoints stay open for probes. When no key is set the server logs a startup warning and the endpoint is unauthenticated — only acceptable behind a trusted network or authenticating proxy.
 

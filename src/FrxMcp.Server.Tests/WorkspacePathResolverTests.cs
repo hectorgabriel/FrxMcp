@@ -72,10 +72,7 @@ public class WorkspacePathResolverTests
 
     private static WorkspacePathResolver CreateResolver(string workspaceRoot)
     {
-        return new WorkspacePathResolver(new TestHostEnvironment
-        {
-            ContentRootPath = workspaceRoot
-        });
+        return TestResolver.Create(workspaceRoot);
     }
 
     private static string CreateWorkspace()

@@ -8,5 +8,5 @@ public interface IWorkspacePathResolver
 
     string ResolveInputFilePath(string path, string? expectedExtension = null);
 
-    string ResolveOutputFilePath(string path);
+    string ResolveOutputFilePath(string path, string? expectedExtension = null);
 }
