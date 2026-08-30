@@ -74,5 +74,10 @@ public class KnowledgeBaseWarmupHostedServiceTests
         {
             throw new NotSupportedException();
         }
+
+        public Task<KnowledgeBaseStatus> GetStatusAsync(CancellationToken cancellationToken = default)
+        {
+            throw new NotSupportedException();
+        }
     }
 }

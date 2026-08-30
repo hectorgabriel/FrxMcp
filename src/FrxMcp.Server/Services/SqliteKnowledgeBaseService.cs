@@ -29,6 +29,12 @@ public sealed class SqliteKnowledgeBaseService : IKnowledgeBaseService
     private static readonly Regex QueryTokenRegex = new(@"[\p{L}\p{N}_]+", RegexOptions.Compiled);
     private readonly SemaphoreSlim _indexLock = new(1, 1);
 
+    /// <summary>
+    /// Result of the last corpus scan. Written under <see cref="_indexLock"/> and read without it:
+    /// the reference swap is atomic, and the worst outcome of a stale read is one redundant scan.
+    /// </summary>
+    private volatile IndexSnapshot? _snapshot;
+
     private readonly IWorkspacePathResolver _workspacePathResolver;
     private readonly KnowledgeBaseOptions _options;
     private readonly ILogger<SqliteKnowledgeBaseService> _logger;
@@ -64,7 +70,14 @@ public sealed class SqliteKnowledgeBaseService : IKnowledgeBaseService
 
         try
         {
-            return await IndexCoreAsync(forceRebuild, cancellationToken);
+            var result = await IndexCoreAsync(forceRebuild, cancellationToken);
+
+            if (result.Success)
+            {
+                _snapshot = new IndexSnapshot(DateTimeOffset.UtcNow, result);
+            }
+
+            return result;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or SqliteException)
         {
@@ -84,9 +97,59 @@ public sealed class SqliteKnowledgeBaseService : IKnowledgeBaseService
         }
     }
 
+    /// <summary>
+    /// Freshness check for read operations. A full scan enumerates the docs tree and stats every
+    /// file, so within <c>AutoIndexIntervalSeconds</c> the previous result is reused instead.
+    /// </summary>
+    private Task<IndexKnowledgeBaseResult> EnsureIndexedAsync(CancellationToken cancellationToken)
+    {
+        var interval = _options.AutoIndexIntervalSeconds;
+
+        if (interval > 0 &&
+            _snapshot is { } snapshot &&
+            DateTimeOffset.UtcNow - snapshot.ScannedAtUtc < TimeSpan.FromSeconds(interval))
+        {
+            return Task.FromResult(snapshot.Result);
+        }
+
+        return IndexAsync(false, cancellationToken);
+    }
+
+    public async Task<KnowledgeBaseStatus> GetStatusAsync(CancellationToken cancellationToken = default)
+    {
+        // Deliberately does not index: a health probe must not walk the corpus or trigger a rebuild.
+        try
+        {
+            var databasePath = ResolveDatabasePath();
+
+            if (!File.Exists(databasePath))
+            {
+                return new KnowledgeBaseStatus(false, 0, 0, $"No index has been built at '{ToWorkspaceRelativePath(databasePath)}' yet.");
+            }
+
+            await using var connection = CreateConnection(databasePath);
+            await connection.OpenAsync(cancellationToken);
+
+            var command = connection.CreateCommand();
+            command.CommandText = "SELECT (SELECT COUNT(*) FROM kb_documents), (SELECT COUNT(*) FROM kb_chunks);";
+
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
+            {
+                return new KnowledgeBaseStatus(false, 0, 0, "The knowledge base index could not be queried.");
+            }
+
+            return new KnowledgeBaseStatus(true, reader.GetInt32(0), reader.GetInt32(1), null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or SqliteException)
+        {
+            return new KnowledgeBaseStatus(false, 0, 0, ex.Message);
+        }
+    }
+
     public async Task<ListKnowledgeDocumentsResult> ListDocumentsAsync(CancellationToken cancellationToken = default)
     {
-        var indexResult = await IndexAsync(false, cancellationToken);
+        var indexResult = await EnsureIndexedAsync(cancellationToken);
         if (!indexResult.Success)
         {
             return new ListKnowledgeDocumentsResult(false, indexResult.DatabasePath, Array.Empty<KnowledgeDocumentInfo>(), indexResult.Errors, indexResult.Warnings);
@@ -144,17 +207,24 @@ ORDER BY source_path;
             return new SearchKnowledgeBaseResult(false, query, Array.Empty<KnowledgeSearchHit>(), new[] { ex.Message }, Array.Empty<string>());
         }
 
-        var indexResult = await IndexAsync(false, cancellationToken);
+        var indexResult = await EnsureIndexedAsync(cancellationToken);
         if (!indexResult.Success)
         {
             return new SearchKnowledgeBaseResult(false, query, Array.Empty<KnowledgeSearchHit>(), indexResult.Errors, indexResult.Warnings);
         }
 
         var databasePath = ResolveDatabasePath();
+        var limitWarnings = new List<string>();
         var limit = maxResults.GetValueOrDefault(_options.DefaultSearchResults);
         if (limit <= 0)
         {
             limit = _options.DefaultSearchResults;
+        }
+
+        if (_options.MaxSearchResults > 0 && limit > _options.MaxSearchResults)
+        {
+            limitWarnings.Add($"'maxResults' was reduced from {limit} to the configured maximum of {_options.MaxSearchResults}.");
+            limit = _options.MaxSearchResults;
         }
 
         try
@@ -162,7 +232,7 @@ ORDER BY source_path;
             await using var connection = CreateConnection(databasePath);
             await connection.OpenAsync(cancellationToken);
 
-            var warnings = indexResult.Warnings.ToList();
+            var warnings = indexResult.Warnings.Concat(limitWarnings).ToList();
             var searchPlans = BuildFtsQueries(query);
             List<KnowledgeSearchHit> hits = new();
 
@@ -198,7 +268,7 @@ ORDER BY source_path;
             return new ReadKnowledgeChunkResult(false, chunkId, string.Empty, string.Empty, string.Empty, null, null, 0, string.Empty, new[] { "ChunkId must be greater than zero." }, Array.Empty<string>());
         }
 
-        var indexResult = await IndexAsync(false, cancellationToken);
+        var indexResult = await EnsureIndexedAsync(cancellationToken);
         if (!indexResult.Success)
         {
             return new ReadKnowledgeChunkResult(false, chunkId, string.Empty, string.Empty, string.Empty, null, null, 0, string.Empty, indexResult.Errors, indexResult.Warnings);
@@ -931,7 +1001,10 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value;
             return new[] { $"\"{sanitized}\"" };
         }
 
-        var expandedTerms = terms.Select(term => $"{term}*").ToArray();
+        // Quote every term as a phrase. A bare term that happens to be an FTS5 operator — AND, OR,
+        // NOT, NEAR — is parsed as syntax and raises "fts5: syntax error", so a query like
+        // "fonts AND images" used to fail outright. "term"* is a valid prefix query on a phrase.
+        var expandedTerms = terms.Select(term => $"\"{term.Replace("\"", "\"\"")}\"*").ToArray();
         if (expandedTerms.Length == 1)
         {
             return new[] { expandedTerms[0] };
@@ -959,6 +1032,8 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value;
             _ => throw new InvalidOperationException("sourceKind must be either 'markdown' or 'pdf'.")
         };
     }
+
+    private sealed record IndexSnapshot(DateTimeOffset ScannedAtUtc, IndexKnowledgeBaseResult Result);
 
     private sealed record SourceDocument(string AbsolutePath, string RelativePath, string SourceKind, string ContentType);
 

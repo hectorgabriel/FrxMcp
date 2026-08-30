@@ -35,7 +35,11 @@ The MCP endpoint is available at `http://127.0.0.1:3001/mcp`.
 ## Health Checks
 
 - Liveness: `http://127.0.0.1:3001/health/live` — process is running
-- Readiness: `http://127.0.0.1:3001/health/ready` — knowledge base is queryable
+- Readiness: `http://127.0.0.1:3001/health/ready` — HTTP 200 once the server can serve requests
+
+The knowledge base is an optional subsystem, so an unusable index reports `Degraded` (still HTTP 200,
+with the reason in the body) rather than failing readiness — the report tools do not depend on it.
+The probe queries the existing index only; it never scans `docs/` or triggers a rebuild.
 
 ## Configuration
 
@@ -46,6 +50,8 @@ See `src/FrxMcp.Server/appsettings.json`:
 - `KnowledgeBase:WarmupOnStartup` — build docs index at startup
 - `KnowledgeBase:DocsPath` — directory containing `.md` and `.pdf` docs
 - `KnowledgeBase:DatabasePath` — SQLite database location
+- `KnowledgeBase:AutoIndexIntervalSeconds` — how long a freshness check is trusted before a read re-scans `docs/` (default 30; 0 = every call). `index_fastreport_docs` always re-scans
+- `KnowledgeBase:MaxSearchResults` — ceiling on `maxResults` for one search (default 50)
 - `Security:ApiKey` — optional bearer token that gates the `/mcp` endpoint (see Security)
 - `Security:OutputDirectories` — workspace-relative directories rendering may write to (default `["artifacts"]`; empty list allows the whole workspace)
 - `Security:AllowedOrigins` — extra browser origins allowed to call `/mcp` (loopback is always allowed)
@@ -53,7 +59,7 @@ See `src/FrxMcp.Server/appsettings.json`:
 
 ## Security
 
-**A report template can contain embedded C# script that executes during rendering.** Six controls apply:
+**A report template can contain embedded C# script that executes during rendering.** Three controls apply:
 
 - **Script sandboxing (on by default).** `FastReport:EnableScriptSecurity` turns on FastReport's script validation and replaces the most dangerous BCL surface (`System.IO`, `System.Reflection`, …) with stubs, so a template that calls e.g. `File.WriteAllText` fails to compile instead of running. Set it to `false` only when every template rendered by this server is trusted and one legitimately needs blocked API surface.
 - **Write confinement (on by default).** `render_preview`/`export_report` may only create `.pdf` files, and only under `Security:OutputDirectories` (default `artifacts`). Without this an `outputPath` could overwrite source, configuration or `.git` content with report bytes, since the workspace is your own repository.

@@ -82,18 +82,124 @@ public class KnowledgeBaseServiceTests
         Assert.Empty(search.Errors);
     }
 
-    private static SqliteKnowledgeBaseService CreateService(string workspaceRoot)
+    [Theory]
+    // FTS5 treats bare AND/OR/NOT/NEAR as operators, so an ordinary query containing one of those
+    // words used to come back as "fts5: syntax error" instead of results.
+    [InlineData("fonts AND images")]
+    [InlineData("NOT found")]
+    [InlineData("bands OR parameters")]
+    [InlineData("NEAR the page")]
+    public async Task SearchAsync_WithFtsOperatorWordsInTheQuery_DoesNotError(string query)
     {
+        var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-fts-keyword-tests-").FullName;
+        CreateKnowledgeDocsWorkspace(workspaceRoot);
+
+        var search = await CreateService(workspaceRoot).SearchAsync(query);
+
+        Assert.True(search.Success, BuildDiagnostic(search.Errors, search.Warnings));
+        Assert.Empty(search.Errors);
+    }
+
+    [Fact]
+    public async Task SearchAsync_ClampsMaxResultsToTheConfiguredCeiling()
+    {
+        var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-clamp-tests-").FullName;
+        CreateKnowledgeDocsWorkspace(workspaceRoot);
+
+        var service = CreateService(workspaceRoot, options => options.MaxSearchResults = 3);
+
+        var search = await service.SearchAsync("report", maxResults: int.MaxValue);
+
+        Assert.True(search.Success, BuildDiagnostic(search.Errors, search.Warnings));
+        Assert.True(search.Hits.Count <= 3, $"Expected at most 3 hits, got {search.Hits.Count}.");
+        Assert.Contains(search.Warnings, warning => warning.Contains("reduced", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task GetStatusAsync_ReportsUnavailableBeforeIndexingAndAvailableAfter()
+    {
+        var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-status-tests-").FullName;
+        CreateKnowledgeDocsWorkspace(workspaceRoot);
+
+        var service = CreateService(workspaceRoot);
+
+        var before = await service.GetStatusAsync();
+        Assert.False(before.Available);
+        Assert.NotNull(before.Detail);
+
+        await service.IndexAsync();
+
+        var after = await service.GetStatusAsync();
+        Assert.True(after.Available, after.Detail);
+        Assert.True(after.DocumentCount > 0);
+        Assert.True(after.ChunkCount > 0);
+    }
+
+    [Fact]
+    public async Task GetStatusAsync_WithMissingDocsFolder_ReportsUnavailableInsteadOfThrowing()
+    {
+        // The container-without-bind-mount case: no docs/ at all. This must not throw, because the
+        // readiness probe calls it and the report tools are unaffected by a missing corpus.
+        var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-nodocs-tests-").FullName;
+
+        var status = await CreateService(workspaceRoot).GetStatusAsync();
+
+        Assert.False(status.Available);
+        Assert.Equal(0, status.DocumentCount);
+    }
+
+    [Fact]
+    public async Task SearchAsync_DoesNotRescanTheCorpusWithinTheAutoIndexInterval()
+    {
+        var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-ttl-tests-").FullName;
+        CreateKnowledgeDocsWorkspace(workspaceRoot);
+
+        var service = CreateService(workspaceRoot, options => options.AutoIndexIntervalSeconds = 300);
+        await service.SearchAsync("DataBand");
+
+        File.WriteAllText(Path.Combine(workspaceRoot, "docs", "Added.md"), "# Added\nA freshly added zebra document.\n");
+
+        var cached = await service.SearchAsync("zebra");
+        Assert.DoesNotContain(cached.Hits, hit => hit.SourcePath == "docs/Added.md");
+
+        // An explicit index always re-scans, so the new document is picked up on demand.
+        await service.IndexAsync();
+
+        var rescanned = await service.SearchAsync("zebra");
+        Assert.Contains(rescanned.Hits, hit => hit.SourcePath == "docs/Added.md");
+    }
+
+    [Fact]
+    public async Task SearchAsync_WithIntervalDisabled_PicksUpCorpusChangesImmediately()
+    {
+        var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-nottl-tests-").FullName;
+        CreateKnowledgeDocsWorkspace(workspaceRoot);
+
+        var service = CreateService(workspaceRoot, options => options.AutoIndexIntervalSeconds = 0);
+        await service.SearchAsync("DataBand");
+
+        File.WriteAllText(Path.Combine(workspaceRoot, "docs", "Added.md"), "# Added\nA freshly added zebra document.\n");
+
+        var search = await service.SearchAsync("zebra");
+
+        Assert.Contains(search.Hits, hit => hit.SourcePath == "docs/Added.md");
+    }
+
+    private static SqliteKnowledgeBaseService CreateService(string workspaceRoot, Action<KnowledgeBaseOptions>? configure = null)
+    {
+        var options = new KnowledgeBaseOptions
+        {
+            DocsPath = "docs",
+            DatabasePath = "artifacts/knowledge/fastreport-docs.db",
+            ChunkSize = 400,
+            ChunkOverlap = 60,
+            DefaultSearchResults = 5
+        };
+        configure?.Invoke(options);
+
         return new SqliteKnowledgeBaseService(
             TestResolver.Create(workspaceRoot),
-            Microsoft.Extensions.Options.Options.Create(new KnowledgeBaseOptions
-            {
-                DocsPath = "docs",
-                DatabasePath = "artifacts/knowledge/fastreport-docs.db",
-                ChunkSize = 400,
-                ChunkOverlap = 60,
-                DefaultSearchResults = 5
-            }),
+            Microsoft.Extensions.Options.Options.Create(options),
             NullLogger<SqliteKnowledgeBaseService>.Instance);
     }
 

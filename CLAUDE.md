@@ -69,6 +69,13 @@ Two `[McpServerToolType]` classes:
 
 `SqliteKnowledgeBaseService` ingests Markdown (split by headings) and PDFs (via `UglyToad.PdfPig`, page-by-page) from the configured `docs/` folder into `artifacts/knowledge/fastreport-docs.db`. `KnowledgeBaseWarmupHostedService` builds the index at startup when `KnowledgeBase:WarmupOnStartup` is true. Search does an AND match across significant terms first, then falls back to partial matches and returns a warning so the client can refine. Settings live in `appsettings.json` under `KnowledgeBase` and bind to `KnowledgeBaseOptions`. The index rebuilds automatically when the corpus changes; clients can also force it via `index_fastreport_docs`.
 
+Reliability notes:
+
+- **Freshness is checked at most once per `KnowledgeBase:AutoIndexIntervalSeconds` (default 30).** Every search/list/read used to walk the docs tree recursively and stat every file just to confirm nothing had changed — including on each readiness poll. Within the interval the previous scan is reused, so a docs edit can take up to that long to appear; `index_fastreport_docs` always re-scans immediately. Set the interval to 0 to check on every call.
+- **Search terms are quoted phrases.** `BuildFtsQueries` emits `"term"*`, not `term*`. A bare term that happens to be an FTS5 operator (`AND`, `OR`, `NOT`, `NEAR`) is parsed as syntax, so an ordinary query like `fonts AND images` used to fail with `fts5: syntax error near "AND"`.
+- **`maxResults` is clamped** to `KnowledgeBase:MaxSearchResults` (default 50) with a warning, so one call cannot return the whole corpus.
+- **The knowledge base is optional to readiness.** `KnowledgeBaseHealthCheck` calls `GetStatusAsync`, which queries the existing database and never scans or rebuilds. An unusable index reports `Degraded` (still HTTP 200) rather than `Unhealthy`: the four report tools do not depend on it, and a missing `docs/` folder — for example a container run without the workspace bind mount — used to leave the server permanently "not ready".
+
 ### FastReport OpenSource runtime notes
 
 - Uses `FastReport.OpenSource` (2026.2.3) + `FastReport.OpenSource.Export.PdfSimple` (2026.2.3) — both public on NuGet.org.
