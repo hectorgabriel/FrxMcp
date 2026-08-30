@@ -1,7 +1,7 @@
 # Complementing a Licensed-FastReport MCP Server
 
 This document summarizes **FrxMcp** (this repo) and explains
-how to carry its work over to a sibling project that uses the **licensed/commercial FastReport
+how to carry its work over to a project that uses the **licensed/commercial FastReport
 package** (`FastReport.Core.Skia` / FastReport .NET with the full `PDFExport`). It has two goals:
 
 1. **Port the portable parts** — the hardening and structural fixes here are edition-independent
@@ -10,14 +10,11 @@ package** (`FastReport.Core.Skia` / FastReport .NET with the full `PDFExport`). 
    because the OpenSource edition is missing components and export options that the licensed
    package provides. In the licensed project these constraints should be *relaxed*, not copied.
 
-> **Applicability note (verified 2026-08-30).** The sibling project at `../Acme.FastReport.McpServer`
-> references `FastReport.OpenSource` 2026.2.3 + `FastReport.OpenSource.Export.PdfSimple` 2026.2.3 —
-> the same packages as this repo — even though its `CLAUDE.md` describes it as the commercial fork.
-> **There is currently no licensed checkout on this machine.** Section 4 therefore describes work
-> still to be done against a real licensed package, not a port between two existing repos, and
-> `../Acme.FastReport.McpServer` cannot be used as a fallback for edition-gated features: it fails
-> on them exactly as this repo does. Re-check its `PackageReference` before relying on any of this.
-> Section 3 applies regardless of edition.
+> **Applicability note (verified 2026-08-30).** No licensed FastReport checkout was available when
+> this was written — every project checked referenced `FastReport.OpenSource`. Section 4 therefore
+> describes work still to be done against a real licensed package, not a port between two existing
+> code bases, and nothing on hand can serve as a fallback for edition-gated features. Confirm the
+> target's `PackageReference` before applying it. Section 3 applies regardless of edition.
 
 Baseline for this summary: commit `0494ef3` of the OpenSource server. Sections 3 and 6 were
 refreshed at that commit; anything not called out below still reflects the initial commit `1f6d8c1`.
@@ -233,8 +230,8 @@ zero-byte PDF — the empty-output guard in `ExecutePdfExport` is worth keeping 
 
 ## 7. Port checklist for the licensed project
 
-- [ ] Confirm the target actually uses the licensed FastReport package. **As of 2026-08-30 no
-      checkout on this machine does** — `../Acme.FastReport.McpServer` is OpenSource too.
+- [ ] Confirm the target actually uses the licensed FastReport package — as of 2026-08-30 no
+      checkout that was examined did.
 - [ ] Relocate any out-of-project service files; ensure `dotnet build` on the `.sln` is clean.
 - [ ] Add/verify `.gitignore` (build output, KB DB, report output, OS files).
 - [ ] Add non-root `USER app` + `chown` to the Dockerfile; document the bind-mount UID caveat.

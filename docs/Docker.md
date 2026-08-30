@@ -39,7 +39,7 @@ docker run -d --rm \
 
 At runtime:
 
-1. `/app/Acme.FastReport.McpServer` is the server executable.
+1. `/app/FrxMcp.Server` is the server executable.
 2. `/workspace` is the content root and allowed file root.
 3. MCP is available at `http://127.0.0.1:3001/mcp`.
 4. Any relative input or output path must stay inside the mounted workspace.
