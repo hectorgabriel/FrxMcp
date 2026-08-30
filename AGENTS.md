@@ -6,7 +6,7 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 
 A .NET 10 MCP (Model Context Protocol) server that exposes FastReport OpenSource template operations (inspect, validate, render to PDF, export) and a SQLite-backed FastReport documentation knowledge base. The server runs as a persistent HTTP service, not stdio — clients connect to `http://127.0.0.1:3001/mcp`.
 
-**This is the OpenSource fork** — it uses `FastReport.OpenSource` and `FastReport.OpenSource.Export.PdfSimple` from NuGet.org (public, no license required). The original commercial project at `../Acme.FastReport.McpServer` uses `FastReport.Core.Skia` from a private feed.
+**This is the OpenSource fork** — it uses `FastReport.OpenSource` and `FastReport.OpenSource.Export.PdfSimple` from NuGet.org (public, no license required). A sibling checkout at `../Acme.FastReport.McpServer` is described there as the original commercial project, but as of 2026-08-30 its `.csproj` also references `FastReport.OpenSource` 2026.2.3 — it is **not** currently a licensed build and behaves identically on edition-gated features. Check its `PackageReference` before treating it as a commercial fallback.
 
 `global.json` pins SDK 10.0.100 (rollForward: latestFeature). Both projects target `net10.0`.
 
@@ -80,7 +80,7 @@ Reliability notes:
 
 - Uses `FastReport.OpenSource` (2026.2.3) + `FastReport.OpenSource.Export.PdfSimple` (2026.2.3) — both public on NuGet.org.
 - Rendering uses System.Drawing (libgdiplus on Linux), not SkiaSharp.
-- **Commercial-only report objects fail at load.** The OpenSource assembly does not register the objects that ship only in the commercial edition, so a template containing one aborts inside `Report.Load` with `Can't find object <TypeName>` — before any binding, script or rendering happens. `validate_template` surfaces this as an error, not a warning, and there is no partial render to fall back on. Verified case: `artifacts/Sales_USA.frx` fails with `Can't find object MapObject`. The commercial build additionally creates map, rich-text, MS Chart, SVG, sparkline, advanced-matrix and digital-signature objects, whose factory methods are absent from `FastReport.OpenSource`. The fix is to strip the object from the `.frx` or render that template through the commercial fork at `../Acme.FastReport.McpServer`.
+- **Commercial-only report objects fail at load.** The OpenSource assembly does not register the objects that ship only in the commercial edition, so a template containing one aborts inside `Report.Load` with `Can't find object <TypeName>` — before any binding, script or rendering happens. `validate_template` surfaces this as an error, not a warning, and there is no partial render to fall back on. Verified case: `artifacts/Sales_USA.frx` fails with `Can't find object MapObject`. The commercial build additionally creates map, rich-text, MS Chart, SVG, sparkline, advanced-matrix and digital-signature objects, whose factory methods are absent from `FastReport.OpenSource`. The fix is to strip the object from the `.frx` or render it with a genuinely licensed FastReport build — the sibling checkout at `../Acme.FastReport.McpServer` is not one (see Project Overview) and fails identically.
 - `PDFSimpleExport` only supports `JpegQuality` (10-100) and `ImageDpi` (96-1200). Commercial options like `EmbeddingFonts`, `Background`, `ImagesOriginalResolution`, and `JpegCompression` are not available. The server warns when unsupported options are requested.
 - The Dockerfile uses **Ubuntu Noble (24.04)**-based `aspnet:10.0`. `libgdiplus` is installed for System.Drawing support.
 - **The runtime image does not need the SDK targeting packs.** It used to copy `/usr/share/dotnet/packs` out of the build stage, adding 104 MB. Report script compiles and runs without them — verified by A/B rendering a template whose script exercises `System.Linq`, `System.Data.DataTable` and `DateTime`, with byte-identical output either way — so the copy was dropped and the image went from 737 MB to 610 MB.
@@ -97,9 +97,9 @@ Reliability notes:
 - **Origin validation.** `OriginValidator` rejects non-loopback browser origins on `/mcp` (MCP spec requirement against DNS rebinding). A missing `Origin` header — every non-browser client — is allowed through; the literal string `null` (sandboxed iframe, `file://`) is not.
 - **Render budgets.** `FastReportExecutionService` gates renders behind a `SemaphoreSlim` (`MaxConcurrentRenders`), applies a linked-CTS timeout (`RenderTimeoutSeconds`), preparing via `report.PrepareAsync(token)` — the only genuinely cancellable step — and refuses inline base64 responses over `MaxInlineResponseBytes`. Tool methods take a `CancellationToken`; the MCP SDK injects it and keeps it out of the published tool schema.
 
-## Key differences from the commercial fork
+## Key differences from the commercial edition
 
-| Aspect | Commercial (`Acme.FastReport.McpServer`) | OpenSource (this repo) |
+| Aspect | Commercial edition (`FastReport.Core.Skia`) | OpenSource (this repo) |
 |---|---|---|
 | Package | `FastReport.Core.Skia` | `FastReport.OpenSource` |
 | NuGet feed | Private | Public (NuGet.org) |
