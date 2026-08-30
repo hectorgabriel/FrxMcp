@@ -62,7 +62,6 @@ ENV ASPNETCORE_URLS=http://0.0.0.0:3001
 EXPOSE 3001
 
 COPY --from=build /app/publish /app
-COPY --from=build /usr/share/dotnet/packs /usr/share/dotnet/packs
 
 # Run as the non-root "app" user (UID 1654) that the .NET base image ships with,
 # so a template that executes embedded C# script during Prepare() cannot act as
