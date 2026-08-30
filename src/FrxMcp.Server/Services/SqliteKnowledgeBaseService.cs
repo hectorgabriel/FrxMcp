@@ -438,6 +438,8 @@ WHERE c.id = $chunkId;
             throw;
         }
 
+        await CheckpointWriteAheadLogAsync(connection, cancellationToken);
+
         _logger.LogInformation("Indexed {DocumentCount} documentation files into {DatabasePath} with {ChunkCount} chunks.", documentCount, relativeDatabasePath, chunkCount);
 
         return new IndexKnowledgeBaseResult(true, true, relativeDatabasePath, documentCount, chunkCount, Array.Empty<string>(), warnings);
@@ -556,6 +558,26 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kb_chunks_fts USING fts5(
 );
 """;
 
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Folds the write-ahead log back into the database file and truncates it.
+    /// </summary>
+    /// <remarks>
+    /// SQLite checkpoints automatically when the last connection to a database closes, but
+    /// Microsoft.Data.Sqlite pools connections, so that rarely happens in a long-running server.
+    /// Left alone the <c>-wal</c> companion grows without bound — after a few reindexes it was
+    /// several hundred times the size of the <c>.db</c> itself, and a copy of the database file
+    /// alone would have contained no data.
+    /// </remarks>
+    private static async Task CheckpointWriteAheadLogAsync(SqliteConnection connection, CancellationToken cancellationToken)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+
+        // Returns a busy indicator rather than throwing if a reader still holds the log open;
+        // the next index run will checkpoint instead.
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
