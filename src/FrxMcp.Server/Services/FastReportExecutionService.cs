@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Data;
 using System.Globalization;
 using System.Reflection;
@@ -15,7 +16,7 @@ namespace FrxMcp.Server.Services;
 public sealed class FastReportExecutionService : IReportExecutionService
 {
     private const string InlineTemplateLabel = "(inline templateXml)";
-    private const string EmptyPdfError = "FastReport completed without producing a non-empty output PDF. On non-Linux hosts this usually means the native rendering backend (System.Drawing / SkiaSharp) is unavailable; run the server in the Docker (Linux) image.";
+    private const string EmptyPdfError = "FastReport completed without producing a non-empty output PDF. On non-Linux hosts this usually means the native rendering backend (System.Drawing / libgdiplus) is unavailable; run the server in the Docker (Linux) image.";
 
     private static readonly JsonDocumentOptions JsonDocumentOptions = new()
     {
@@ -40,6 +41,7 @@ public sealed class FastReportExecutionService : IReportExecutionService
     public async Task<ValidateTemplateResult> ValidateAsync(ValidateTemplateRequest request)
     {
         var errors = new List<string>();
+        var warnings = new List<string>();
         var hasInlineXml = !string.IsNullOrWhiteSpace(request.TemplateXml);
         string resolvedTemplatePath;
 
@@ -50,7 +52,7 @@ public sealed class FastReportExecutionService : IReportExecutionService
         catch (Exception exception)
         {
             _logger.LogWarning(exception, "Validation failed before inspection for template '{TemplatePath}'.", request.TemplatePath);
-            return new ValidateTemplateResult(false, false, true, "runtime-bindable", request.TemplatePath ?? InlineTemplateLabel, [exception.Message], []);
+            return Invalid(request.TemplatePath ?? InlineTemplateLabel, [exception.Message], []);
         }
 
         var inspection = hasInlineXml
@@ -61,22 +63,39 @@ public sealed class FastReportExecutionService : IReportExecutionService
             errors.AddRange(inspection.Errors);
         }
 
-        TemplateBindingMetadata metadata;
+        XDocument document;
 
         try
         {
-            metadata = LoadTemplateBindingMetadata(LoadTemplateDocument(request.TemplateXml, resolvedTemplatePath), resolvedTemplatePath);
+            document = LoadTemplateDocument(request.TemplateXml, resolvedTemplatePath);
         }
         catch (Exception exception)
         {
-            _logger.LogWarning(exception, "Validation failed while reading template metadata for '{TemplatePath}'.", resolvedTemplatePath);
+            _logger.LogWarning(exception, "Validation failed while reading template XML for '{TemplatePath}'.", resolvedTemplatePath);
             errors.Add(exception.Message);
-            return new ValidateTemplateResult(errors.Count == 0, errors.Count == 0, true, "runtime-bindable", resolvedTemplatePath, errors, []);
+            return Invalid(resolvedTemplatePath, errors, warnings);
         }
+
+        // The binding schema is read back off the loaded report rather than the raw XML, so the
+        // column types and data source kinds are whatever FastReport itself resolved.
+        using var report = new Report();
 
         try
         {
-            _ = ParseDataTables(request.DataJson, metadata);
+            LoadReport(report, request.TemplateXml, resolvedTemplatePath);
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(exception, "FastReport failed to load template '{TemplatePath}'.", resolvedTemplatePath);
+            errors.Add($"FastReport failed to load template '{resolvedTemplatePath}': {DescribeException(exception)}");
+            return Invalid(resolvedTemplatePath, errors, warnings);
+        }
+
+        var metadata = BuildBindingMetadata(report, document);
+
+        try
+        {
+            warnings.AddRange(ParseDataSources(request.DataJson, metadata).Warnings);
         }
         catch (Exception exception)
         {
@@ -92,17 +111,6 @@ public sealed class FastReportExecutionService : IReportExecutionService
             errors.Add(exception.Message);
         }
 
-        try
-        {
-            using var report = new Report();
-            LoadReport(report, request.TemplateXml, resolvedTemplatePath);
-        }
-        catch (Exception exception)
-        {
-            _logger.LogWarning(exception, "FastReport failed to load template '{TemplatePath}'.", resolvedTemplatePath);
-            errors.Add($"FastReport failed to load template '{resolvedTemplatePath}': {DescribeException(exception)}");
-        }
-
         return new ValidateTemplateResult(
             Success: errors.Count == 0,
             Valid: errors.Count == 0,
@@ -110,7 +118,10 @@ public sealed class FastReportExecutionService : IReportExecutionService
             ValidationMode: "runtime-bindable",
             TemplatePath: resolvedTemplatePath,
             Errors: errors,
-            Warnings: []);
+            Warnings: warnings);
+
+        static ValidateTemplateResult Invalid(string templatePath, IReadOnlyList<string> errors, IReadOnlyList<string> warnings) =>
+            new(false, false, true, "runtime-bindable", templatePath, errors, warnings);
     }
 
     public async Task<RenderPreviewResult> RenderPreviewAsync(RenderPreviewRequest request)
@@ -181,19 +192,22 @@ public sealed class FastReportExecutionService : IReportExecutionService
 
         try
         {
-            var metadata = LoadTemplateBindingMetadata(LoadTemplateDocument(templateXml, resolvedTemplatePath), resolvedTemplatePath);
-            var dataTables = ParseDataTables(dataJson, metadata);
-            var parameters = ParseParameters(parametersJson, metadata);
-            var warnings = BuildPdfExportWarnings(metadata, pdfOptions);
+            var document = LoadTemplateDocument(templateXml, resolvedTemplatePath);
 
             using var report = new Report();
             LoadReport(report, templateXml, resolvedTemplatePath);
-            BindDataSources(report, dataTables);
+
+            var metadata = BuildBindingMetadata(report, document);
+            var boundData = ParseDataSources(dataJson, metadata);
+            var parameters = ParseParameters(parametersJson, metadata);
+            var warnings = BuildPdfExportWarnings(metadata, pdfOptions).Concat(boundData.Warnings).ToArray();
+
+            BindDataSources(report, boundData.DataSources);
             BindParameters(report, parameters);
 
             if (!report.Prepare())
             {
-                return new ExportReportResult(false, false, true, resolvedTemplatePath, resolvedOutputPath, normalizedFormat, ["FastReport did not prepare the report successfully."], []);
+                return new ExportReportResult(false, false, true, resolvedTemplatePath, resolvedOutputPath, normalizedFormat, ["FastReport did not prepare the report successfully."], warnings);
             }
 
             using var export = new PDFSimpleExport();
@@ -216,7 +230,7 @@ public sealed class FastReportExecutionService : IReportExecutionService
                 // Treating that as success would silently hand back a broken artifact.
                 if (!File.Exists(resolvedOutputPath) || new FileInfo(resolvedOutputPath).Length == 0)
                 {
-                    return new ExportReportResult(false, false, true, resolvedTemplatePath, resolvedOutputPath, normalizedFormat, [EmptyPdfError], warnings);
+                    return new ExportReportResult(false, false, true, resolvedTemplatePath, resolvedOutputPath, normalizedFormat, [DescribeEmptyPdf(report)], warnings);
                 }
             }
             else
@@ -226,7 +240,7 @@ public sealed class FastReportExecutionService : IReportExecutionService
 
                 if (buffer.Length == 0)
                 {
-                    return new ExportReportResult(false, false, true, resolvedTemplatePath, resolvedOutputPath, normalizedFormat, [EmptyPdfError], warnings);
+                    return new ExportReportResult(false, false, true, resolvedTemplatePath, resolvedOutputPath, normalizedFormat, [DescribeEmptyPdf(report)], warnings);
                 }
 
                 contentBase64 = Convert.ToBase64String(buffer.ToArray());
@@ -259,6 +273,23 @@ public sealed class FastReportExecutionService : IReportExecutionService
         }
     }
 
+    /// <summary>
+    /// <c>Prepare()</c> can report success while producing no pages at all, which then exports as a
+    /// zero-byte PDF. The usual cause is that every page's <c>VisibleExpression</c> evaluated false,
+    /// so say that outright instead of blaming the host platform.
+    /// </summary>
+    private static string DescribeEmptyPdf(Report report)
+    {
+        if (report.PreparedPages.Count == 0 && report.Pages.Count > 0)
+        {
+            return $"FastReport prepared 0 of {report.Pages.Count} page(s), so the exported PDF is empty. "
+                + "This usually means every page's VisibleExpression evaluated to false — check those conditions "
+                + "(and the data/parameters they depend on), or remove VisibleExpression from the page elements.";
+        }
+
+        return EmptyPdfError;
+    }
+
     private static string DescribeException(Exception exception)
     {
         var innermost = exception.GetBaseException();
@@ -276,20 +307,28 @@ public sealed class FastReportExecutionService : IReportExecutionService
         return $"{exception.Message} Inner: {innermost.GetType().Name}: {innermost.Message}";
     }
 
-    private static void BindDataSources(Report report, IReadOnlyCollection<DataTable> dataTables)
+    private static void BindDataSources(Report report, IReadOnlyCollection<BoundDataSource> dataSources)
     {
-        // Register each DataTable as a system data source so [field] bracket
-        // expressions resolve.  BusinessObjectDataSource-bound templates need
-        // their page VisibleExpression conditions removed for pages to render.
         report.Dictionary.ClearRegisteredData();
 
-        foreach (var dataTable in dataTables)
+        foreach (var dataSource in dataSources)
         {
-            report.RegisterData(dataTable, dataTable.TableName);
-
-            if (report.GetDataSource(dataTable.TableName) is DataSourceBase dataSource)
+            if (dataSource.BusinessObjectRows is not null)
             {
-                dataSource.Enabled = true;
+                // A BusinessObjectDataSource resolves each column through a CLR property on the
+                // item type, so it has to be fed an IEnumerable of real objects. Registering a
+                // DataTable under the same name instead creates a *separate* system data source
+                // that the template's bands and expressions never look at.
+                report.RegisterData((IEnumerable)dataSource.BusinessObjectRows, dataSource.Name);
+            }
+            else if (dataSource.Table is not null)
+            {
+                report.RegisterData(dataSource.Table, dataSource.Name);
+            }
+
+            if (report.GetDataSource(dataSource.Name) is { } registered)
+            {
+                registered.Enabled = true;
             }
         }
     }
@@ -379,15 +418,24 @@ public sealed class FastReportExecutionService : IReportExecutionService
         return warnings;
     }
 
-    private static IReadOnlyCollection<DataTable> ParseDataTables(string? dataJson, TemplateBindingMetadata metadata)
+    // ---- Payload parsing ----
+
+    /// <summary>
+    /// Turns the caller's <c>dataJson</c> into something each template data source can actually
+    /// consume: an <c>IList</c> of emitted row objects for a <c>BusinessObjectDataSource</c>, a
+    /// <see cref="DataTable"/> for everything else. Table sources are always materialised (even
+    /// with no payload) so <c>[Table.Field]</c> expressions still resolve to empty.
+    /// </summary>
+    private static BoundData ParseDataSources(string? dataJson, TemplateBindingMetadata metadata)
     {
-        var tables = metadata.DataSources.Values
-            .Select(CreateDataTable)
-            .ToDictionary(table => table.TableName, StringComparer.Ordinal);
+        var warnings = new List<string>();
+        var tables = metadata.DataSources
+            .Where(schema => !schema.IsBusinessObject)
+            .ToDictionary(schema => schema.Name, CreateDataTable, StringComparer.Ordinal);
 
         if (string.IsNullOrWhiteSpace(dataJson))
         {
-            return tables.Values.ToArray();
+            return new BoundData([.. tables.Select(entry => new BoundDataSource(entry.Key, entry.Value, null))], warnings);
         }
 
         using var document = JsonDocument.Parse(dataJson, JsonDocumentOptions);
@@ -396,17 +444,44 @@ public sealed class FastReportExecutionService : IReportExecutionService
             throw new InvalidOperationException("The 'dataJson' argument must be a JSON object whose properties match report data source names.");
         }
 
+        var businessObjects = new List<BoundDataSource>();
+        var unknown = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
         foreach (var property in document.RootElement.EnumerateObject())
         {
-            if (!tables.TryGetValue(property.Name, out var table))
+            if (!metadata.DataSourceLookup.TryGetValue(property.Name, out var schema))
             {
+                unknown.Add(property.Name);
                 continue;
             }
 
-            AddRows(table, property.Value, metadata.DataSources[property.Name]);
+            if (!seen.Add(schema.Name))
+            {
+                warnings.Add($"The data source '{schema.Name}' was supplied more than once (matched by both name and alias); only the first payload was used.");
+                continue;
+            }
+
+            if (schema.IsBusinessObject)
+            {
+                businessObjects.Add(new BoundDataSource(schema.Name, null, BuildBusinessObjectRows(schema, property.Value, warnings)));
+            }
+            else
+            {
+                AddRows(tables[schema.Name], property.Value, schema, warnings);
+            }
         }
 
-        return tables.Values.ToArray();
+        // Silently dropping an unmatched key is how a typo'd payload used to render a blank
+        // report while validate_template still reported success, so it is an error now.
+        if (unknown.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"The 'dataJson' argument contains data source(s) that the template does not define: {Quote(unknown)}. "
+                + $"{DescribeKnown("data source", metadata.DataSources.Select(schema => schema.Name))}");
+        }
+
+        return new BoundData([.. tables.Select(entry => new BoundDataSource(entry.Key, entry.Value, null)), .. businessObjects], warnings);
     }
 
     private static IReadOnlyDictionary<string, object?> ParseParameters(string? parametersJson, TemplateBindingMetadata metadata)
@@ -424,17 +499,118 @@ public sealed class FastReportExecutionService : IReportExecutionService
             throw new InvalidOperationException("The 'parametersJson' argument must be a JSON object whose properties match report parameter names.");
         }
 
+        var unknown = new List<string>();
+
         foreach (var property in document.RootElement.EnumerateObject())
         {
             if (!metadata.Parameters.TryGetValue(property.Name, out var targetType))
             {
+                unknown.Add(property.Name);
                 continue;
             }
 
             parameters[property.Name] = ConvertJsonValue(property.Value, targetType, $"parameter '{property.Name}'");
         }
 
+        if (unknown.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"The 'parametersJson' argument contains parameter(s) that the template does not define: {Quote(unknown)}. "
+                + $"{DescribeKnown("parameter", metadata.Parameters.Keys)}");
+        }
+
         return parameters;
+    }
+
+    private static string Quote(IEnumerable<string> names) =>
+        string.Join(", ", names.Select(name => $"'{name}'"));
+
+    private static string DescribeKnown(string noun, IEnumerable<string> names)
+    {
+        var known = names.Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal).ToArray();
+        return known.Length == 0
+            ? $"The template defines no {noun}s."
+            : $"The template defines these {noun}s: {Quote(known)}.";
+    }
+
+    private static IList BuildBusinessObjectRows(DataSourceSchema schema, JsonElement value, List<string> warnings)
+    {
+        var rowType = BusinessObjectRowTypeFactory.CreateRowType(
+            schema.Name,
+            [.. schema.Columns.Select(column => (column.Name, column.Type))]);
+        var rows = BusinessObjectRowTypeFactory.CreateRowList(rowType);
+        var setters = schema.Columns.ToDictionary(
+            column => column.Name,
+            column => rowType.GetProperty(column.Name)!,
+            StringComparer.Ordinal);
+        var unknownColumns = new HashSet<string>(StringComparer.Ordinal);
+
+        switch (value.ValueKind)
+        {
+            case JsonValueKind.Array:
+                foreach (var item in value.EnumerateArray())
+                {
+                    rows.Add(BuildBusinessObjectRow(rowType, setters, schema, item, unknownColumns));
+                }
+                break;
+
+            // A single object is accepted as a one-row source; report headers routinely bind a
+            // "document header" data source that only ever has one row.
+            case JsonValueKind.Object:
+                rows.Add(BuildBusinessObjectRow(rowType, setters, schema, value, unknownColumns));
+                break;
+
+            case JsonValueKind.Null:
+                break;
+
+            default:
+                throw new InvalidOperationException($"The data source '{schema.Name}' must be a JSON object, array of objects, or null.");
+        }
+
+        WarnAboutUnknownColumns(schema, unknownColumns, warnings);
+        return rows;
+    }
+
+    private static object BuildBusinessObjectRow(
+        Type rowType,
+        IReadOnlyDictionary<string, PropertyInfo> setters,
+        DataSourceSchema schema,
+        JsonElement value,
+        HashSet<string> unknownColumns)
+    {
+        if (value.ValueKind != JsonValueKind.Object)
+        {
+            throw new InvalidOperationException($"Rows for data source '{schema.Name}' must be JSON objects.");
+        }
+
+        var row = Activator.CreateInstance(rowType)!;
+
+        foreach (var property in value.EnumerateObject())
+        {
+            if (!setters.TryGetValue(property.Name, out var setter))
+            {
+                unknownColumns.Add(property.Name);
+                continue;
+            }
+
+            var columnType = schema.Columns.First(column => column.Name == property.Name).Type;
+            setter.SetValue(row, ConvertJsonValue(property.Value, columnType, $"column '{schema.Name}.{property.Name}'"));
+        }
+
+        return row;
+    }
+
+    private static void WarnAboutUnknownColumns(DataSourceSchema schema, HashSet<string> unknownColumns, List<string> warnings)
+    {
+        if (unknownColumns.Count == 0)
+        {
+            return;
+        }
+
+        warnings.Add(
+            $"The data source '{schema.Name}' received field(s) the template does not define: "
+            + $"{Quote(unknownColumns.OrderBy(name => name, StringComparer.Ordinal))}. They were ignored. "
+            + $"Defined columns: {Quote(schema.Columns.Select(column => column.Name))}.");
     }
 
     private static DataTable CreateDataTable(DataSourceSchema schema)
@@ -455,19 +631,21 @@ public sealed class FastReportExecutionService : IReportExecutionService
         return table;
     }
 
-    private static void AddRows(DataTable table, JsonElement value, DataSourceSchema schema)
+    private static void AddRows(DataTable table, JsonElement value, DataSourceSchema schema, List<string> warnings)
     {
+        var unknownColumns = new HashSet<string>(StringComparer.Ordinal);
+
         switch (value.ValueKind)
         {
             case JsonValueKind.Array:
                 foreach (var item in value.EnumerateArray())
                 {
-                    AddRow(table, item, schema);
+                    AddRow(table, item, schema, unknownColumns);
                 }
                 break;
 
             case JsonValueKind.Object:
-                AddRow(table, value, schema);
+                AddRow(table, value, schema, unknownColumns);
                 break;
 
             case JsonValueKind.Null:
@@ -476,9 +654,11 @@ public sealed class FastReportExecutionService : IReportExecutionService
             default:
                 throw new InvalidOperationException($"The data source '{schema.Name}' must be a JSON object, array of objects, or null.");
         }
+
+        WarnAboutUnknownColumns(schema, unknownColumns, warnings);
     }
 
-    private static void AddRow(DataTable table, JsonElement value, DataSourceSchema schema)
+    private static void AddRow(DataTable table, JsonElement value, DataSourceSchema schema, HashSet<string> unknownColumns)
     {
         if (value.ValueKind != JsonValueKind.Object)
         {
@@ -496,6 +676,14 @@ public sealed class FastReportExecutionService : IReportExecutionService
             else
             {
                 row[column.Name] = DBNull.Value;
+            }
+        }
+
+        foreach (var property in value.EnumerateObject())
+        {
+            if (!table.Columns.Contains(property.Name))
+            {
+                unknownColumns.Add(property.Name);
             }
         }
 
@@ -520,22 +708,27 @@ public sealed class FastReportExecutionService : IReportExecutionService
 
             if (nonNullableType == typeof(int))
             {
-                return value.GetInt32();
+                return value.ValueKind == JsonValueKind.String ? int.Parse(value.GetString()!, CultureInfo.InvariantCulture) : value.GetInt32();
             }
 
             if (nonNullableType == typeof(long))
             {
-                return value.GetInt64();
+                return value.ValueKind == JsonValueKind.String ? long.Parse(value.GetString()!, CultureInfo.InvariantCulture) : value.GetInt64();
             }
 
             if (nonNullableType == typeof(double))
             {
-                return value.GetDouble();
+                return value.ValueKind == JsonValueKind.String ? double.Parse(value.GetString()!, CultureInfo.InvariantCulture) : value.GetDouble();
             }
 
             if (nonNullableType == typeof(decimal))
             {
-                return value.GetDecimal();
+                return value.ValueKind == JsonValueKind.String ? decimal.Parse(value.GetString()!, CultureInfo.InvariantCulture) : value.GetDecimal();
+            }
+
+            if (nonNullableType == typeof(float))
+            {
+                return value.ValueKind == JsonValueKind.String ? float.Parse(value.GetString()!, CultureInfo.InvariantCulture) : value.GetSingle();
             }
 
             if (nonNullableType == typeof(bool))
@@ -547,7 +740,7 @@ public sealed class FastReportExecutionService : IReportExecutionService
 
             if (nonNullableType == typeof(DateTime))
             {
-                return value.GetDateTime();
+                return value.ValueKind == JsonValueKind.String ? value.GetDateTime() : DateTime.Parse(value.ToString(), CultureInfo.InvariantCulture);
             }
 
             if (nonNullableType == typeof(Guid))
@@ -594,6 +787,8 @@ public sealed class FastReportExecutionService : IReportExecutionService
     {
         if (!string.IsNullOrWhiteSpace(templateXml))
         {
+            // A leading U+FEFF is a legitimate byte-order mark once encoded, so unlike the
+            // XDocument.Parse path this does not need NormalizeInlineXml.
             using var stream = new MemoryStream(Encoding.UTF8.GetBytes(templateXml));
             report.Load(stream);
         }
@@ -608,78 +803,98 @@ public sealed class FastReportExecutionService : IReportExecutionService
         return string.IsNullOrWhiteSpace(format) ? "pdf" : format.Trim().ToLowerInvariant();
     }
 
-    // ---- Template binding metadata (extracted from .frx XML) ----
+    // ---- Template binding metadata ----
 
     private sealed record TemplateBindingMetadata(
-        Dictionary<string, DataSourceSchema> DataSources,
-        Dictionary<string, Type> Parameters,
+        IReadOnlyList<DataSourceSchema> DataSources,
+        IReadOnlyDictionary<string, DataSourceSchema> DataSourceLookup,
+        IReadOnlyDictionary<string, Type> Parameters,
         bool ContainsEmbeddedWatermarkImage);
 
-    private sealed record DataSourceSchema(string Name, List<ColumnSchema> Columns);
+    private sealed record DataSourceSchema(string Name, bool IsBusinessObject, IReadOnlyList<ColumnSchema> Columns);
 
     private sealed record ColumnSchema(string Name, Type Type);
 
-    private static TemplateBindingMetadata LoadTemplateBindingMetadata(XDocument document, string templatePath)
+    private sealed record BoundData(IReadOnlyList<BoundDataSource> DataSources, IReadOnlyList<string> Warnings);
+
+    private sealed record BoundDataSource(string Name, DataTable? Table, IList? BusinessObjectRows);
+
+    /// <summary>
+    /// Reads the binding schema off the <em>loaded report</em> rather than the raw <c>.frx</c> XML.
+    /// FastReport has already resolved every data source kind and column CLR type by this point, so
+    /// there is no second, drifting interpretation of the template — the previous XML walk missed
+    /// <c>BusinessObjectDataSource</c> entirely and mistook <c>DataBand</c> elements for data sources.
+    /// Only the watermark hint still comes from the XML, since it is a serialisation detail.
+    /// </summary>
+    private static TemplateBindingMetadata BuildBindingMetadata(Report report, XDocument document)
     {
-        var root = document.Root ?? throw new InvalidOperationException($"Template '{templatePath}' has no root element.");
+        var dataSources = new List<DataSourceSchema>();
+        var lookup = new Dictionary<string, DataSourceSchema>(StringComparer.Ordinal);
 
-        var dataSources = new Dictionary<string, DataSourceSchema>(StringComparer.Ordinal);
-        var parameters = new Dictionary<string, Type>(StringComparer.Ordinal);
-        var containsWatermark = false;
-
-        foreach (var element in root.Descendants())
+        foreach (var item in report.Dictionary.AllObjects)
         {
-            var name = element.Attribute("Name")?.Value;
-            if (string.IsNullOrWhiteSpace(name))
+            if (item is not DataSourceBase dataSource || string.IsNullOrWhiteSpace(dataSource.Name))
             {
                 continue;
             }
 
-            switch (element.Name.LocalName)
+            if (lookup.ContainsKey(dataSource.Name))
             {
-                case "TableDataSource":
-                case "DataBand":
-                {
-                    if (dataSources.ContainsKey(name)) break;
-
-                    var columns = new List<ColumnSchema>();
-                    foreach (var column in element.Elements("Column"))
-                    {
-                        var columnName = column.Attribute("Name")?.Value;
-                        if (string.IsNullOrWhiteSpace(columnName)) continue;
-
-                        var dataType = column.Attribute("DataType")?.Value ?? "System.String";
-                        var type = Type.GetType(dataType) ?? typeof(string);
-                        columns.Add(new ColumnSchema(columnName, type));
-                    }
-
-                    dataSources[name] = new DataSourceSchema(name, columns);
-                    break;
-                }
-                case "Parameter":
-                {
-                    if (parameters.ContainsKey(name)) break;
-
-                    var dataType = element.Attribute("DataType")?.Value ?? "System.String";
-                    var type = Type.GetType(dataType) ?? typeof(string);
-                    parameters[name] = type;
-                    break;
-                }
+                continue;
             }
 
-            // Detect watermark images embedded in the template.
-            if (!containsWatermark && element.Name.LocalName == "PictureObject")
+            var columns = dataSource.Columns
+                .Cast<Column>()
+                .Where(column => !string.IsNullOrWhiteSpace(column.Name))
+                .Select(column => new ColumnSchema(column.Name, column.DataType ?? typeof(string)))
+                .ToArray();
+
+            var schema = new DataSourceSchema(dataSource.Name, dataSource is BusinessObjectDataSource, columns);
+            dataSources.Add(schema);
+            lookup[dataSource.Name] = schema;
+
+            // The designer allows an alias that differs from the name; accept either as a payload key.
+            if (!string.IsNullOrWhiteSpace(dataSource.Alias))
             {
-                var imageProperty = element.Attribute("Image")?.Value
-                    ?? element.Attribute("ImageLocation")?.Value
-                    ?? element.Element("Image")?.Value;
-                if (!string.IsNullOrWhiteSpace(imageProperty))
-                {
-                    containsWatermark = true;
-                }
+                lookup.TryAdd(dataSource.Alias, schema);
             }
         }
 
-        return new TemplateBindingMetadata(dataSources, parameters, containsWatermark);
+        var parameters = new Dictionary<string, Type>(StringComparer.Ordinal);
+        CollectParameters(report.Parameters, parameters);
+
+        return new TemplateBindingMetadata(dataSources, lookup, parameters, ContainsEmbeddedWatermarkImage(document));
+    }
+
+    private static void CollectParameters(ParameterCollection source, Dictionary<string, Type> parameters)
+    {
+        foreach (Parameter parameter in source)
+        {
+            if (!string.IsNullOrWhiteSpace(parameter.Name))
+            {
+                parameters.TryAdd(parameter.Name, parameter.DataType ?? typeof(string));
+            }
+
+            CollectParameters(parameter.Parameters, parameters);
+        }
+    }
+
+    private static bool ContainsEmbeddedWatermarkImage(XDocument document)
+    {
+        var root = document.Root;
+        if (root is null)
+        {
+            return false;
+        }
+
+        return root.Descendants()
+            .Where(element => element.Name.LocalName == "PictureObject")
+            .Any(element =>
+            {
+                var image = element.Attribute("Image")?.Value
+                    ?? element.Attribute("ImageLocation")?.Value
+                    ?? element.Element("Image")?.Value;
+                return !string.IsNullOrWhiteSpace(image);
+            });
     }
 }

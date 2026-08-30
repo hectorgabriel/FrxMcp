@@ -278,6 +278,140 @@ public class FastReportExecutionServiceTests
         Assert.Empty(missingNames);
       }
 
+    [FastReportRuntimeFact]
+    public async Task ExportReportAsync_BindsBusinessObjectDataSourceRowsIntoOutput()
+    {
+        // Regression guard: the template's "Orders" is a BusinessObjectDataSource. The binder used
+        // to discover only TableDataSource/DataBand elements, so dataJson was dropped on the floor
+        // and every payload rendered the same blank page. Two different payloads must therefore
+        // produce two different PDFs.
+        var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-bo-binding-tests-").FullName;
+        var templatePath = CreateSimpleExportTemplate(workspaceRoot);
+        var relativeTemplatePath = Path.GetRelativePath(workspaceRoot, templatePath);
+
+        var resolver = new WorkspacePathResolver(new TestHostEnvironment { ContentRootPath = workspaceRoot });
+        var inspector = new FrxTemplateInspector(resolver, NullLogger<FrxTemplateInspector>.Instance);
+        var service = new FastReportExecutionService(resolver, inspector, NullLogger<FastReportExecutionService>.Instance);
+
+        async Task<string> Render(string dataJson)
+        {
+            var result = await service.ExportReportAsync(new ExportReportRequest(
+                TemplatePath: relativeTemplatePath,
+                OutputPath: null,
+                Format: "pdf",
+                DataJson: dataJson,
+                ParametersJson: """{ "Title": "Binding" }"""));
+
+            Assert.True(result.Success, string.Join(Environment.NewLine, result.Errors));
+            Assert.NotNull(result.ContentBase64);
+
+            // Compare the rasterised page streams, not the whole file: PDFSimpleExport writes a
+            // random /ID into the trailer, so raw bytes differ even for identical input.
+            return PdfContent.HashStreams(Convert.FromBase64String(result.ContentBase64!));
+        }
+
+        const string onePayload = """{ "Orders": [ { "Item": "Hospedaje", "Quantity": 2, "Price": 1250.50 } ] }""";
+        const string twoPayload = """
+{
+  "Orders": [
+    { "Item": "Transporte terrestre", "Quantity": 7, "Price": 99.25 },
+    { "Item": "Alimentos", "Quantity": 3, "Price": 480.00 }
+  ]
+}
+""";
+
+        var first = await Render(onePayload);
+        var firstAgain = await Render(onePayload);
+        var second = await Render(twoPayload);
+
+        // Establishes that the rendered page is deterministic for a given payload, so the
+        // inequality below can only be explained by the data reaching the page.
+        Assert.Equal(first, firstAgain);
+        Assert.NotEqual(first, second);
+    }
+
+    [FastReportRuntimeFact]
+    public async Task ExportReportAsync_WithUnknownDataSourceName_FailsWithActionableError()
+    {
+        var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-unknown-source-tests-").FullName;
+        var templatePath = CreateSimpleExportTemplate(workspaceRoot);
+
+        var resolver = new WorkspacePathResolver(new TestHostEnvironment { ContentRootPath = workspaceRoot });
+        var inspector = new FrxTemplateInspector(resolver, NullLogger<FrxTemplateInspector>.Instance);
+        var service = new FastReportExecutionService(resolver, inspector, NullLogger<FastReportExecutionService>.Instance);
+
+        var result = await service.ExportReportAsync(new ExportReportRequest(
+            TemplatePath: Path.GetRelativePath(workspaceRoot, templatePath),
+            OutputPath: null,
+            Format: "pdf",
+            DataJson: """{ "Ordrs": [ { "Item": "Hospedaje" } ] }""",
+            ParametersJson: null));
+
+        Assert.False(result.Success);
+        var error = Assert.Single(result.Errors);
+        Assert.Contains("'Ordrs'", error);
+        Assert.Contains("'Orders'", error);
+    }
+
+    [FastReportRuntimeFact]
+    public async Task ValidateAsync_WithUnknownParameterName_ReportsError()
+    {
+        var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-unknown-param-tests-").FullName;
+        var templatePath = CreateSimpleExportTemplate(workspaceRoot);
+
+        var resolver = new WorkspacePathResolver(new TestHostEnvironment { ContentRootPath = workspaceRoot });
+        var inspector = new FrxTemplateInspector(resolver, NullLogger<FrxTemplateInspector>.Instance);
+        var service = new FastReportExecutionService(resolver, inspector, NullLogger<FastReportExecutionService>.Instance);
+
+        var result = await service.ValidateAsync(new ValidateTemplateRequest(
+            TemplatePath: Path.GetRelativePath(workspaceRoot, templatePath),
+            DataJson: null,
+            ParametersJson: """{ "Titel": "typo" }"""));
+
+        Assert.False(result.Valid);
+        Assert.Contains(result.Errors, error => error.Contains("'Titel'") && error.Contains("'Title'"));
+    }
+
+    [FastReportRuntimeFact]
+    public async Task ValidateAsync_WithUnknownColumn_SucceedsWithWarning()
+    {
+        var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-unknown-column-tests-").FullName;
+        var templatePath = CreateSimpleExportTemplate(workspaceRoot);
+
+        var resolver = new WorkspacePathResolver(new TestHostEnvironment { ContentRootPath = workspaceRoot });
+        var inspector = new FrxTemplateInspector(resolver, NullLogger<FrxTemplateInspector>.Instance);
+        var service = new FastReportExecutionService(resolver, inspector, NullLogger<FastReportExecutionService>.Instance);
+
+        var result = await service.ValidateAsync(new ValidateTemplateRequest(
+            TemplatePath: Path.GetRelativePath(workspaceRoot, templatePath),
+            DataJson: """{ "Orders": [ { "Item": "Hospedaje", "Discount": 10 } ] }""",
+            ParametersJson: null));
+
+        // An extra field is tolerated (payloads are often supersets) but must not vanish silently.
+        Assert.True(result.Valid, string.Join(Environment.NewLine, result.Errors));
+        Assert.Contains(result.Warnings, warning => warning.Contains("'Discount'"));
+    }
+
+    [FastReportRuntimeFact]
+    public async Task ValidateAsync_WithFullyMatchingSolicitudPayload_ProducesNoWarnings()
+    {
+        var workspaceRoot = Directory.CreateTempSubdirectory("frx-mcp-clean-payload-tests-").FullName;
+        var templatePath = CreateSolicitudTemplateCopy(workspaceRoot);
+
+        var resolver = new WorkspacePathResolver(new TestHostEnvironment { ContentRootPath = workspaceRoot });
+        var inspector = new FrxTemplateInspector(resolver, NullLogger<FrxTemplateInspector>.Instance);
+        var service = new FastReportExecutionService(resolver, inspector, NullLogger<FastReportExecutionService>.Instance);
+
+        var result = await service.ValidateAsync(new ValidateTemplateRequest(
+            TemplatePath: Path.GetRelativePath(workspaceRoot, templatePath),
+            DataJson: CreateSolicitudDataJson(),
+            ParametersJson: CreateSolicitudParametersJson()));
+
+        Assert.True(result.Valid, string.Join(Environment.NewLine, result.Errors));
+        Assert.Empty(result.Errors);
+        Assert.Empty(result.Warnings);
+    }
+
     private static string CreateSolicitudTemplateCopy(string workspaceRoot)
     {
         var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));

@@ -75,13 +75,17 @@ Clients then pass the token in the MCP server config, e.g. in `.vscode/mcp.json`
 
 ### PDF export options
 
-`PDFSimpleExport` (OpenSource) supports only `jpegQuality` (1–100) and `imageDpi` (96–1200). The `embeddingFonts`, `background`, `imagesOriginalResolution`, and `jpegCompression` properties are accepted for compatibility with the commercial request shape but are ignored, and each returns a warning in the tool response.
+> **PDF output is rasterised.** `PDFSimpleExport` draws each page into an embedded JPEG, so exported
+> PDFs have no selectable or searchable text layer. That is also why the only meaningful tuning
+> knobs are image-related.
+
+`PDFSimpleExport` (OpenSource) supports only `jpegQuality` (1–100, clamped to 10–100 internally) and `imageDpi` (96–1200). The `embeddingFonts`, `background`, `imagesOriginalResolution`, and `jpegCompression` properties are accepted for compatibility with the commercial request shape but are ignored, and each returns a warning in the tool response.
 
 ## MCP Tools
 
 ### Report Tools
 - `inspect_template` — Extract metadata from .frx templates
-- `validate_template` — Validate template + JSON data bindings
+- `validate_template` — Validate template + JSON data bindings. Keys in `dataJson`/`parametersJson` that the template does not define are reported as errors (an unknown *column* is a warning), so a typo surfaces here instead of silently rendering a blank report.
 - `render_preview` — Render PDF preview (base64 or file)
 - `export_report` — Export template to PDF file
 
